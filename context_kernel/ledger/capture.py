@@ -181,7 +181,7 @@ class CommandCapture:
 
     def _hint(self, row: CommandRow) -> bytes:
         shadow = self.shadow
-        if shadow is None or row.outcome != "fail":
+        if shadow is None or row.outcome != "fail" or os.environ.get("ACK_LEDGER_RESTORE") == "0":
             return b""
         shown = load_shown(shadow, self.session_id)
         text = regression_hint(self.store, shadow, row, shown, self.restore_cmd)

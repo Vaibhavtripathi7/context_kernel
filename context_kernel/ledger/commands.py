@@ -119,7 +119,10 @@ def signature(cmd: str) -> str | None:
     for stage in stages:
         if _stage_kind(stage) != "test":
             continue
-        words = _strip_env_wrappers(stage.words)
+        # Look through runners (`python -m`, `uv run`, a venv path), so every
+        # way of starting the same suite gets the same signature.
+        prog, args = _program(stage.words)
+        words = [prog, *args]
         kept: list[str] = []
         skip_next = False
         for i, word in enumerate(words):

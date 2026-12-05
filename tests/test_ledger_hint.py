@@ -88,3 +88,19 @@ def test_hint_written_before_handoff(git_repo: Path, tmp_path: Path) -> None:
     assert "fails now" in out and "late" in out
     assert out.index("fails now") < out.index("late")
     assert f"restore --last-green --db {db}" in out
+
+
+def test_no_hint_when_restore_disabled(git_repo: Path, tmp_path: Path,
+                                       monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("ACK_LEDGER_RESTORE", "0")
+    run(git_repo, tmp_path, "pytest", PASS)
+    (git_repo / "app.py").write_text("broken\n")
+    _, out = run(git_repo, tmp_path, "pytest", FAIL)
+    assert out == b""
+
+
+def test_hint_matches_across_runners(git_repo: Path, tmp_path: Path) -> None:
+    run(git_repo, tmp_path, "pytest -q", PASS)
+    (git_repo / "app.py").write_text("broken\n")
+    _, out = run(git_repo, tmp_path, "python3 -m pytest -x 2>&1 | tail -3", FAIL)
+    assert b"`pytest` passed at" in out
