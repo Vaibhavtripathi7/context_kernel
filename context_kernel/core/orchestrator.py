@@ -113,6 +113,7 @@ class Orchestrator:
         self.stats_callback = stats_callback
         self.text_callback: Callable[[str], None] | None = None
         self.output_closed  = False
+        self.command_id: int | None = None
 
         self._stats               = OrchestratorStats()
         self._child_pid:           int | None = None
@@ -385,6 +386,7 @@ class Orchestrator:
             compressed_summary=summary,
             token_estimate=max(0, len(text) // 4),
             was_pruned=pruned,
+            command_id=self.command_id,
         )
         try:
             return self.storage.insert_entry(entry)
