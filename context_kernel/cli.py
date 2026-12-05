@@ -221,6 +221,8 @@ def cmd_exec(
             ),
         )
         orch.command_id = capture.row_id if capture else None
+        if capture is not None:
+            capture.restore_cmd = hint.replace(" recall", " restore --last-green", 1)
     except Exception:  # noqa: BLE001
         # ACK must never be the reason a command fails: run it unmodified.
         try:

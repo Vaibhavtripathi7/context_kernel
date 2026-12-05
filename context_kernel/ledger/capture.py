@@ -16,11 +16,12 @@ from pathlib import Path
 from ..memory.storage import StorageEngine
 from .commands import SNAPSHOT, classify, leading_cd, signature
 from .gitutil import RepoInfo, repo_id, repo_info
+from .hint import load_shown, regression_hint, save_shown
 from .outcome import decide
 from .redact import redact_secrets
 from .session import resolve_session
 from .snapshot import Shadow, SnapResult
-from .store import LedgerStore
+from .store import CommandRow, LedgerStore
 
 BREAKER_TIMEOUTS = 2
 BREAKER_NOTICE = b"ack: snapshots are off in this repo for this session (too slow)\n"
@@ -74,6 +75,7 @@ class CommandCapture:
     pre_tree:     str | None = None
     snapping:     bool = False
     was_open:     bool = False
+    restore_cmd:  str = "ack restore --last-green"
 
     @classmethod
     def start(
@@ -158,7 +160,7 @@ class CommandCapture:
         try:
             post_tree, changed, note = self._post_snapshot()
             outcome = decide(self.command_text, self.kind, exit_code, tail)
-            self.store.finish(
+            row = self.store.finish(
                 self.row_id, exit_code=exit_code, status="done",
                 outcome=outcome.outcome if outcome else None,
                 tests_passed=outcome.passed if outcome else None,
@@ -166,8 +168,21 @@ class CommandCapture:
                 outcome_source=outcome.source if outcome else None,
                 post_tree=post_tree, files_changed=changed, note=note,
             )
+            extra = b""
             if self.snapping and not self.was_open and self._breaker_open():
-                return BREAKER_NOTICE
+                extra += BREAKER_NOTICE
+            extra += self._hint(row)
         except Exception:  # noqa: BLE001
             return b""
-        return b""
+        return extra
+
+    def _hint(self, row: CommandRow) -> bytes:
+        shadow = self.shadow
+        if shadow is None or row.outcome != "fail":
+            return b""
+        shown = load_shown(shadow, self.session_id)
+        text = regression_hint(self.store, shadow, row, shown, self.restore_cmd)
+        if text is None:
+            return b""
+        save_shown(shadow, self.session_id, shown)
+        return text.encode()
