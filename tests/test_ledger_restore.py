@@ -3,6 +3,8 @@ from __future__ import annotations
 import os
 import random
 import stat
+import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -12,13 +14,14 @@ from context_kernel.ledger.restore import (
     RestoreRefused,
     RestoreResult,
     find_target,
+    render_note,
     restore,
     undo_last,
 )
 from context_kernel.ledger.snapshot import SIZE_LIMIT, Shadow
 from context_kernel.ledger.store import CommandRow, LedgerStore
 from context_kernel.memory.storage import StorageEngine
-from tests.conftest import sh
+from tests.conftest import claude_script, run_ack, sh
 
 
 @pytest.fixture
@@ -271,3 +274,85 @@ def test_restore_random_ops(git_repo: Path, tmp_path: Path, store: LedgerStore) 
         undo_last(store, shadow, info(git_repo), "s")
         assert current_tree(shadow) == before
         do_restore(store, git_repo, shadow, target)
+
+
+# ── the note and the CLI (task 11) ─────────────────────────────────────────
+
+def _row_at(hh: int, mm: int, cmd: str, kind: str, **kw: object) -> CommandRow:
+    from tests.test_ledger_logview import row as make_row
+    started = time.mktime((2026, 12, 6, hh, mm, 0, 0, 0, -1))
+    return make_row(1, cmd, kind, started_at=started, ended_at=started + 1, **kw)
+
+
+def test_note_matches_example() -> None:
+    target = _row_at(14, 6, "pytest -x", "test", outcome="pass", tests_passed=40,
+                     tests_failed=0)
+    result = RestoreResult(target=target, target_tree="t", undo_tree="u",
+                           reverted=["cart.py", "views.py"],
+                           added=["migrations/0003_basket.py"], deleted=["scratch_fix.py"])
+    since = [_row_at(14, 8, "pip install requests", "install")]
+    note = render_note(result, rows_since=since, head_then="a1b2c3d4e5", head_now="d4e5f6a7b8",
+                       other_sessions=[])
+    assert note == (
+        "ack: restored 4 files to 14:06, before `pytest -x` passed (40/40).\n"
+        "  reverted  cart.py, views.py\n"
+        "  re-added  migrations/0003_basket.py\n"
+        "  deleted   scratch_fix.py\n"
+        "Commands after 14:06 no longer describe these files.\n"
+        "Not undone: commits made since (HEAD moved a1b2c3d -> d4e5f6a), anything outside "
+        "this repo (pip install requests at 14:08).\n"
+        "Undo: ack restore --undo"
+    )
+
+
+def test_note_lists_skipped_and_truncates() -> None:
+    target = _row_at(9, 0, "make", "build")
+    result = RestoreResult(target=target, target_tree="t", undo_tree="u",
+                           reverted=[f"f{i}.py" for i in range(10)], skipped=["data.bin"])
+    note = render_note(result, rows_since=[], head_then=None, head_now=None,
+                       other_sessions=["abc12345"])
+    assert "restored 10 files to 09:00, before `make`." in note
+    assert "f7.py, +2 more" in note
+    assert "  skipped   data.bin (not covered by the snapshot, left as is)" in note
+    assert "Other sessions ran commands here since then: abc12345." in note
+    assert "Not undone" not in note
+
+
+@pytest.mark.integration
+def test_cli_restore_last_green_end_to_end(git_repo: Path, tmp_path: Path) -> None:
+    (git_repo / "test_app.py").write_text(
+        "from app import total\n\ndef test_total():\n    assert total([1, 2]) == 3\n")
+    db = str(tmp_path / "k.db")
+    pytest_cmd = f"{sys.executable} -m pytest -q -p no:cacheprovider 2>&1 | tail -2"
+    ack_bin = Path(sys.executable).parent / "ack"
+    steps = [pytest_cmd, "sed -i s/sum/len/ app.py", pytest_cmd,
+             f"{ack_bin} restore --last-green --db {db}"]
+    outs = [run_ack(["exec", "--claude", "--db", db, claude_script(c, tmp_path)], git_repo)
+            for c in steps]
+    assert "1 passed" in outs[0].stdout and "1 failed" in outs[2].stdout
+    assert "ack: restored 1 file to" in outs[3].stdout, outs[3].stdout + outs[3].stderr
+    assert "reverted  app.py" in outs[3].stdout
+    assert "sum(xs)" in (git_repo / "app.py").read_text()
+    log = run_ack(["log", "--db", db], git_repo).stdout
+    assert "ack restore --last-green" in log
+
+
+@pytest.mark.integration
+def test_cli_restore_refusal_exit_code(git_repo: Path, tmp_path: Path) -> None:
+    res = run_ack(["restore", "--last-green", "--db", str(tmp_path / "k.db")], git_repo)
+    assert res.returncode == 1
+    assert res.stderr.startswith("ack: ")
+
+
+@pytest.mark.integration
+def test_cli_restore_needs_exactly_one_target(git_repo: Path, tmp_path: Path) -> None:
+    res = run_ack(["restore", "--db", str(tmp_path / "k.db")], git_repo)
+    assert res.returncode == 1 and "ack: " in res.stderr
+
+
+def test_note_shortens_program_path() -> None:
+    target = _row_at(9, 0, "/home/x/.venv/bin/python -m pytest -q", "test", outcome="pass",
+                     tests_passed=3, tests_failed=0)
+    result = RestoreResult(target=target, target_tree="t", undo_tree="u", reverted=["a.py"])
+    note = render_note(result, rows_since=[], head_then=None, head_now=None, other_sessions=[])
+    assert note.startswith("ack: restored 1 file to 09:00, before `python -m pytest -q` passed")

@@ -5,7 +5,7 @@ import os
 import time
 from pathlib import Path
 
-from ..text import sanitize
+from ..text import sanitize, short_command
 from .capture import _proc_start_time
 from .store import CommandRow
 
@@ -28,14 +28,6 @@ def is_lost(row: CommandRow) -> bool:
     except PermissionError:
         return False
     return False
-
-
-def _display(command_text: str) -> str:
-    """One line, and an absolute program path shown by its name."""
-    words = sanitize(command_text).split()
-    if words and words[0].startswith("/"):
-        words[0] = words[0].rsplit("/", 1)[-1]
-    return " ".join(words)
 
 
 def _status(row: CommandRow) -> str:
@@ -97,7 +89,7 @@ def render_log(
                 lines.append(f"{clock}  + {j - i} reads")
                 i = j
                 continue
-        cmd = _display(row.command_text)
+        cmd = short_command(row.command_text)
         if len(cmd) > _CMD_WIDTH:
             cmd = cmd[: _CMD_WIDTH - 2] + ".."
         took = f"{row.ended_at - row.started_at:.1f}s" if row.ended_at else ""

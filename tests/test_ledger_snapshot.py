@@ -215,3 +215,15 @@ def test_diff_and_missing_blobs(git_repo: Path, tmp_path: Path) -> None:
     assert shadow.missing_blobs(b) == []
     assert shadow.blob_of(b, "b.txt") == blob_id(b"b\n")
     assert shadow.blob_of(b, "nope") is None
+
+
+def test_default_excludes_caches_and_envs(git_repo: Path, tmp_path: Path) -> None:
+    for rel in ("__pycache__/app.cpython-314.pyc", "pkg/__pycache__/m.pyc",
+                ".pytest_cache/v/x", "node_modules/a/index.js", ".venv/bin/python",
+                ".mypy_cache/x.json"):
+        (git_repo / rel).parent.mkdir(parents=True, exist_ok=True)
+        (git_repo / rel).write_text("x")
+    (git_repo / "pkg" / "m.py").write_text("real\n")
+    shadow = shadow_for(git_repo, tmp_path)
+    files = set(tree_files(shadow, shadow.snapshot("s1").tree or ""))
+    assert files == {"app.py", "pkg/m.py"}

@@ -31,6 +31,13 @@ _ZERO          = "0" * 40
 _SCRUBBED_ENV  = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY",
                   "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_COMMON_DIR", "GIT_NAMESPACE",
                   "GIT_PREFIX", "GIT_CEILING_DIRECTORIES")
+# Caches and environments: never source, often huge. Kept out of every
+# snapshot, so restore never touches them either.
+DEFAULT_EXCLUDES = (
+    "__pycache__/", "*.py[cod]", ".pytest_cache/", ".mypy_cache/", ".ruff_cache/",
+    ".hypothesis/", ".tox/", ".nox/", ".venv/", "venv/", "node_modules/", ".DS_Store",
+    ".gradle/", ".next/cache/", ".turbo/", ".parcel-cache/",
+)
 _IDENTITY = {"GIT_AUTHOR_NAME": "ack", "GIT_AUTHOR_EMAIL": "ack@localhost",
              "GIT_COMMITTER_NAME": "ack", "GIT_COMMITTER_EMAIL": "ack@localhost"}
 
@@ -122,7 +129,8 @@ class Shadow:
 
     def _write_exclude(self, oversize: list[str]) -> None:
         user = self.repo.common_dir / "info" / "exclude"
-        parts = [user.read_text(errors="replace") if user.is_file() else "",
+        parts = ["# ack defaults\n", *(line + "\n" for line in DEFAULT_EXCLUDES),
+                 user.read_text(errors="replace") if user.is_file() else "",
                  "\n# ack size guard\n"]
         parts += [line + "\n" for line in map(_exclude_line, oversize) if line]
         content = "".join(parts)

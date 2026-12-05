@@ -17,9 +17,11 @@ from .core import executor
 from .core.orchestrator import Orchestrator, OrchestratorConfig, OrchestratorStats
 from .ledger.capture import CommandCapture, find_root
 from .ledger.commands import extract_command
-from .ledger.gitutil import repo_id
+from .ledger.gitutil import repo_id, repo_info
 from .ledger.logview import render_log
+from .ledger.restore import RestoreRefused, find_target, render_note, restore, undo_last
 from .ledger.session import WORKTREE_AGENT
+from .ledger.snapshot import Shadow
 from .ledger.store import LedgerStore
 from .memory.storage import _DEFAULT_DB, StorageEngine
 from .pruners.shell_pruner import ShellPruner
@@ -311,7 +313,7 @@ def _first_handles(storage: StorageEngine, ids: list[int]) -> dict[int, int]:
 def cmd_log(session_id: str | None, all_sessions: bool, failed: bool, as_json: bool,
             db: Path | None) -> None:
     """Show what the agent ran: one line per command, with its real outcome."""
-    storage = StorageEngine(db_path=db) if db else StorageEngine()
+    storage = StorageEngine(db_path=_ledger_db(db))
     with storage:
         store = LedgerStore(storage)
         root = find_root(Path.cwd())
@@ -339,6 +341,69 @@ def cmd_log(session_id: str | None, all_sessions: bool, failed: bool, as_json: b
             header += f" · {len(sessions)} sessions"
         click.echo(render_log(rows, header=header,
                               handles=_first_handles(storage, [r.id for r in rows])))
+
+
+def _ledger_db(db: Path | None) -> Path:
+    """The database `ack exec` writes to: the default, or inside Claude's
+    sandbox the TMPDIR fallback."""
+    return db if db else executor.writable_archive(_DEFAULT_DB)[0]
+
+
+@main.command(name="restore")
+@click.argument("command_id", required=False, type=int)
+@click.option("--last-green", is_flag=True, help="Before the newest passing test run.")
+@click.option("--undo", is_flag=True, help="Undo the last restore.")
+@click.option("--dry-run", is_flag=True, help="Show what would change; change nothing.")
+@click.option("--force", is_flag=True, help="Restore across a branch switch.")
+@click.option("--any-session", is_flag=True, help="Look in every session in this repo.")
+@click.option("--db", default=None, type=click.Path(path_type=Path),
+              help="Path to the ACK SQLite database.")
+def cmd_restore(command_id: int | None, last_green: bool, undo: bool, dry_run: bool,
+                force: bool, any_session: bool, db: Path | None) -> None:
+    """Put the files back as they were before COMMAND_ID, or the last green run.
+
+    Every restore saves the current files first, so `ack restore --undo` brings
+    them back.
+    """
+    def refuse(message: str) -> NoReturn:
+        click.echo(f"ack: {message}", err=True)
+        sys.exit(1)
+
+    if (command_id is not None) + last_green + undo != 1:
+        refuse("give exactly one of COMMAND_ID, --last-green or --undo")
+    repo = repo_info(Path.cwd())
+    if repo is None:
+        refuse("not inside a git repository, so there are no snapshots here")
+    db_path = _ledger_db(db)
+    storage = StorageEngine(db_path=db_path)
+    with storage:
+        store = LedgerStore(storage)
+        session = _ledger_scope(store, storage)
+        if session is None:
+            refuse("no recorded commands yet, so there is nothing to restore")
+        shadow = Shadow(db_path.parent, repo)
+        try:
+            if undo:
+                result = undo_last(store, shadow, repo, session, dry_run=dry_run)
+            else:
+                target = find_target(store, session_id=session, repo_id=repo_id(repo.root),
+                                     last_green=last_green, command_id=command_id,
+                                     any_session=any_session)
+                label = "ack restore " + ("--last-green" if last_green else f"#{command_id}")
+                result = restore(store=store, shadow=shadow, repo=repo, session_id=session,
+                                 target_tree=target.pre_tree or "", target=target,
+                                 dry_run=dry_run, force=force, label=label)
+        except RestoreRefused as exc:
+            refuse(str(exc))
+        done_to = result.target
+        since = [r for r in store.repo_rows(repo_id(repo.root),
+                                            done_to.started_at if done_to else None)
+                 if r.id != result.row_id and done_to is not None and r.id != done_to.id]
+        others = sorted({r.session_id for r in since if r.session_id != session})
+        click.echo(render_note(
+            result, rows_since=since, head_then=done_to.head_at_start if done_to else None,
+            head_now=repo.head, other_sessions=others, dry_run=dry_run,
+        ))
 
 
 @main.command(name="search")

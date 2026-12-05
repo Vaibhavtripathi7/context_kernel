@@ -18,6 +18,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from ..text import short_command
 from .gitutil import RepoInfo, git
 from .snapshot import Shadow
 from .store import CommandRow, LedgerStore
@@ -206,3 +207,68 @@ def undo_last(store: LedgerStore, shadow: Shadow, repo: RepoInfo, session_id: st
                            target_tree=row.pre_tree, target=None, dry_run=dry_run,
                            force=True, label="ack restore --undo")
     raise RestoreRefused("there is no restore to undo in this session")
+
+
+def _names(paths: list[str], limit: int = 8) -> str:
+    shown = ", ".join(" ".join(p.split()) for p in paths[:limit])
+    return shown + (f", +{len(paths) - limit} more" if len(paths) > limit else "")
+
+
+def _clock(ts: float) -> str:
+    return time.strftime("%H:%M", time.localtime(ts))
+
+
+def render_note(
+    result: RestoreResult,
+    *,
+    rows_since: list[CommandRow],
+    head_then: str | None,
+    head_now: str | None,
+    other_sessions: list[str],
+    dry_run: bool = False,
+) -> str:
+    """The plain facts an agent needs after a restore. No advice."""
+    count = len(result.reverted) + len(result.added) + len(result.deleted)
+    files = f"{count} file" + ("" if count == 1 else "s")
+    target = result.target
+    verb = "would restore" if dry_run else "restored"
+    if target is None:
+        first = f"ack: {verb} {files} to how they were before the last restore."
+        when = None
+    else:
+        when = _clock(target.started_at)
+        cmd = short_command(target.command_text)
+        first = f"ack: {verb} {files} to {when}, before `{cmd}`"
+        if target.kind == "test" and target.outcome == "pass":
+            total = (target.tests_passed or 0) + (target.tests_failed or 0)
+            first += f" passed ({target.tests_passed}/{total})" if target.tests_passed \
+                is not None else " passed"
+        first += "."
+    lines = [first]
+    for label, paths in (("reverted", result.reverted), ("re-added", result.added),
+                         ("deleted", result.deleted)):
+        if paths:
+            lines.append(f"  {label:<9} {_names(paths)}")
+    if result.skipped:
+        lines.append(f"  skipped   {_names(result.skipped)} (not covered by the snapshot, "
+                     "left as is)")
+    if dry_run:
+        return "\n".join(lines)
+    if when and count:
+        lines.append(f"Commands after {when} no longer describe these files.")
+    not_undone = []
+    if head_then and head_now and head_then != head_now:
+        not_undone.append(f"commits made since (HEAD moved {head_then[:7]} -> {head_now[:7]})")
+    outside = [r for r in rows_since if r.kind in ("install", "network")]
+    if outside:
+        items = ", ".join(f"{short_command(r.command_text)} at {_clock(r.started_at)}"
+                          for r in outside[:3])
+        more = f", +{len(outside) - 3} more" if len(outside) > 3 else ""
+        not_undone.append(f"anything outside this repo ({items}{more})")
+    if not_undone:
+        lines.append("Not undone: " + ", ".join(not_undone) + ".")
+    if other_sessions:
+        lines.append("Other sessions ran commands here since then: "
+                     + ", ".join(s[:8] for s in other_sessions) + ".")
+    lines.append("Undo: ack restore --undo")
+    return "\n".join(lines)
