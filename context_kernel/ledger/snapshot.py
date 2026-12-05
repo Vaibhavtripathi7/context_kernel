@@ -18,6 +18,7 @@ import shutil
 import time
 import uuid
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -53,6 +54,14 @@ class SnapResult:
 class Change:
     status: str
     path:   str
+
+
+@dataclass(frozen=True)
+class RawChange:
+    status: str
+    path:   str
+    mode:   str
+    oid:    str
 
 
 class _Deadline:
@@ -162,8 +171,35 @@ class Shadow:
             return SnapResult(None, f"error: {first}"[:200], ())
 
     def _hash_worktree(self, index: Path, deadline: _Deadline) -> tuple[tuple[str, ...], str]:
-        skipped = self._size_guard(index, deadline)
-        self._git(["add", "-A"], index=index, timeout=deadline.left())
+        # Two independent scans of the worktree, side by side: untracked files,
+        # and tracked files whose stat no longer matches the index. Together
+        # they are exactly what `add -A` would find, so hand git only those
+        # paths instead of letting it walk the tree a third time.
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            scans = [pool.submit(self._git, args, index=index, timeout=deadline.left())
+                     for args in (["ls-files", "--others", "--exclude-standard", "-z"],
+                                  ["diff-files", "--name-only", "-z"])]
+            others, changed = ([os.fsdecode(p).rstrip("/") for p in f.result().split(b"\0")
+                                if p] for f in scans)
+        known = self._oversize()
+        skipped = self._size_guard(index, deadline, others, changed)
+        files = [p for p in skipped if not p.endswith("/")]
+        dirs = tuple(p for p in skipped if p.endswith("/"))
+        paths = [p for p in others + changed
+                 if p not in files and not (dirs and p.startswith(dirs))]
+        # Paths the guard just let go were still excluded when we scanned.
+        released = [p for p in known if p not in skipped]
+        paths += [p for p in released if not p.endswith("/")
+                  and os.path.lexists(self.repo.root / p)]
+        released_dirs = [p for p in released if p.endswith("/")]
+        if released_dirs:
+            out = self._git(["ls-files", "--others", "--exclude-standard", "-z", "--",
+                             *released_dirs], index=index, timeout=deadline.left())
+            paths += [os.fsdecode(p) for p in out.split(b"\0") if p]
+        if paths:
+            self._git(["update-index", "--add", "--remove", "-z", "--stdin"], index=index,
+                      timeout=deadline.left(),
+                      input=b"\0".join(os.fsencode(p) for p in paths) + b"\0")
         tree = self._git(["write-tree"], index=index, timeout=deadline.left()).decode().strip()
         return skipped, tree
 
@@ -206,29 +242,23 @@ class Shadow:
             shutil.copy2(user, tmp)
             os.replace(tmp, index)
 
-    def _size_guard(self, index: Path, deadline: _Deadline) -> tuple[str, ...]:
+    def _size_guard(self, index: Path, deadline: _Deadline, others: list[str],
+                    changed: list[str]) -> tuple[str, ...]:
         """Keep files over SIZE_LIMIT, and folders with more than DIR_LIMIT
         untracked files, out of the snapshot."""
         root = self.repo.root
         known = self._oversize()
-        still = [p for p in known if _too_big(root / p)]
-        others = self._git(["ls-files", "--others", "--exclude-standard", "-z"], index=index,
-                           timeout=deadline.left()).split(b"\0")
-        changed = self._git(["diff-files", "--name-only", "-z"], index=index,
-                            timeout=deadline.left()).split(b"\0")
+        still = [p for p in known
+                 if (_crowded(root / p) if p.endswith("/") else _too_big(root / p))]
         new: list[str] = []
         per_dir: dict[str, int] = {}
-        for raw in others:
-            if not raw:
-                continue
-            path = os.fsdecode(raw)
+        for path in others:
             parent = path.rsplit("/", 1)[0] if "/" in path else ""
             per_dir[parent] = per_dir.get(parent, 0) + 1
             if path not in still and _too_big(root / path):
                 new.append(path)
         new += [d + "/" for d, count in per_dir.items() if d and count > DIR_LIMIT]
-        indexed = [os.fsdecode(raw) for raw in changed
-                   if raw and os.fsdecode(raw) not in still and _too_big(root / os.fsdecode(raw))]
+        indexed = [p for p in changed if p not in still and _too_big(root / p)]
         current = still + [p for p in new + indexed if p not in still]
         if current != known:
             (self.path / "ack-oversize").write_bytes("\0".join(current).encode())
@@ -244,8 +274,10 @@ class Shadow:
     def _append(self, session_id: str, tree: str, deadline: _Deadline) -> None:
         """Add tree to the session's chain unless it is already the tip."""
         ref = f"refs/sessions/{_safe_name(session_id)}"
-        for _ in range(CAS_RETRIES):
-            tip = self._tip(ref, deadline)
+        cache = self.path / f"tip-{_safe_name(session_id)}"
+        for attempt in range(CAS_RETRIES):
+            tip = self._cached_tip(ref, cache) if attempt == 0 else None
+            tip = tip or self._tip(ref, deadline)
             if tip and tip[1] == tree:
                 return
             args = ["commit-tree", tree, "-m", session_id]
@@ -255,12 +287,25 @@ class Shadow:
             try:
                 self._git(["update-ref", ref, commit, tip[0] if tip else _ZERO],
                           timeout=deadline.left())
+                with contextlib.suppress(OSError):
+                    cache.write_text(f"{commit} {tree}")
                 return
             except GitTimeout:
                 raise
             except GitError:
                 continue  # another process moved the tip; rebuild on top of it
         raise GitError("could not update the snapshot chain")
+
+    def _cached_tip(self, ref: str, cache: Path) -> tuple[str, str] | None:
+        """The chain tip without running git: valid only while the loose ref
+        still names the commit we cached."""
+        try:
+            commit, tree = cache.read_text().split()
+            if (self.path / ref).read_text().strip() == commit:
+                return commit, tree
+        except (OSError, ValueError):
+            pass
+        return None
 
     def _tip(self, ref: str, deadline: _Deadline) -> tuple[str, str] | None:
         out = self._git(["for-each-ref", "--format=%(objectname) %(tree)", ref],
@@ -280,6 +325,41 @@ class Shadow:
         out = self._git(["diff-tree", "-r", "-z", "--name-status", "--no-renames", a, b])
         parts = [os.fsdecode(p) for p in out.split(b"\0") if p]
         return [Change(parts[i], parts[i + 1]) for i in range(0, len(parts) - 1, 2)]
+
+    def raw_diff(self, a: str, b: str) -> list[RawChange]:
+        """Like diff(), with the mode and object id each path has in b."""
+        out = self._git(["diff-tree", "-r", "-z", "--raw", "--no-renames", a, b])
+        parts = out.split(b"\0")
+        changes = []
+        for i in range(0, len(parts) - 1, 2):
+            if not parts[i]:
+                break
+            _, new_mode, _, new_oid, status = parts[i].decode().lstrip(":").split()
+            changes.append(RawChange(status, os.fsdecode(parts[i + 1]), new_mode, new_oid))
+        return changes
+
+    def missing_objects(self, oids: list[str]) -> set[str]:
+        if not oids:
+            return set()
+        answer = self._git(["cat-file", "--batch-check=%(objectname)"],
+                           input="".join(oid + "\n" for oid in oids).encode())
+        return {line.split()[0] for line in answer.decode().splitlines()
+                if line.endswith(" missing")}
+
+    def checkout_entries(self, entries: list[RawChange]) -> None:
+        """Write just these entries into the worktree, without loading the
+        whole tree into an index first."""
+        if not entries:
+            return
+        index = self.path / f"index-restore-{os.getpid()}-{uuid.uuid4().hex[:8]}"
+        try:
+            info = b"".join(f"{e.mode} {e.oid}\t".encode() + os.fsencode(e.path) + b"\0"
+                            for e in entries)
+            self._git(["update-index", "--add", "-z", "--index-info"], index=index, input=info)
+            self._git(["checkout-index", "-f", "-z", "--stdin"], index=index,
+                      input=b"\0".join(os.fsencode(e.path) for e in entries))
+        finally:
+            index.unlink(missing_ok=True)
 
     def missing_blobs(self, tree: str) -> list[str]:
         out = self._git(["ls-tree", "-r", "-z", tree])
@@ -321,6 +401,16 @@ class Shadow:
         env = {k: v for k, v in os.environ.items() if k not in _SCRUBBED_ENV}
         return git(["rev-parse", f"{rev}^{{tree}}"], cwd=self.repo.root,
                    env=env).stdout.decode().strip()
+
+
+def _crowded(folder: Path) -> bool:
+    """Whether a folder still holds more than DIR_LIMIT files directly. Its
+    files are excluded from git's scan while it is listed, so count on disk."""
+    try:
+        with os.scandir(folder) as entries:
+            return sum(1 for e in entries if not e.is_dir(follow_symlinks=False)) > DIR_LIMIT
+    except OSError:
+        return False
 
 
 def _too_big(path: Path) -> bool:

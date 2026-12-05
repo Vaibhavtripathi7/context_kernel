@@ -227,3 +227,18 @@ def test_default_excludes_caches_and_envs(git_repo: Path, tmp_path: Path) -> Non
     shadow = shadow_for(git_repo, tmp_path)
     files = set(tree_files(shadow, shadow.snapshot("s1").tree or ""))
     assert files == {"app.py", "pkg/m.py"}
+
+
+def test_size_guard_releases_shrunk_dir(git_repo: Path, tmp_path: Path,
+                                        monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(snapmod, "DIR_LIMIT", 3)
+    shadow = shadow_for(git_repo, tmp_path)
+    (git_repo / "gen").mkdir()
+    for i in range(5):
+        (git_repo / "gen" / f"{i}.txt").write_text(str(i))
+    assert "gen/" in shadow.snapshot("s1").skipped
+    for i in range(3):
+        (git_repo / "gen" / f"{i}.txt").unlink()
+    res = shadow.snapshot("s1")
+    assert res.skipped == ()
+    assert {"gen/3.txt", "gen/4.txt"} <= set(tree_files(shadow, res.tree or ""))

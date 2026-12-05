@@ -162,14 +162,17 @@ def restore(
         undo = shadow.snapshot(session_id, timeout=30)
         if not undo.tree:
             raise RestoreRefused(f"could not snapshot the current files first ({undo.note})")
-        missing = shadow.missing_blobs(target_tree)
+        changes = shadow.raw_diff(undo.tree, target_tree)
+        writes = [c for c in changes if c.status != "D" and c.mode != "160000"]
+        gone = shadow.missing_objects([c.oid for c in writes])
+        missing = sorted(c.path for c in writes if c.oid in gone)
         if missing:
             shown = ", ".join(missing[:8]) + (f" (+{len(missing) - 8} more)"
                                               if len(missing) > 8 else "")
             raise RestoreRefused(f"the snapshot is incomplete, these files are gone from it: "
                                  f"{shown}")
         result = RestoreResult(target=target, target_tree=target_tree, undo_tree=undo.tree)
-        for change in shadow.diff(undo.tree, target_tree):
+        for change in changes:
             if change.status == "D":
                 result.deleted.append(change.path)
             elif change.status == "A":
@@ -185,7 +188,8 @@ def restore(
             return result
         for rel in result.deleted:
             _remove(repo.root, rel)
-        shadow.checkout(target_tree, result.reverted + result.added)
+        chosen = set(result.reverted + result.added)
+        shadow.checkout_entries([c for c in writes if c.path in chosen])
         row_id = store.begin(session_id=session_id, cwd=str(repo.root), repo=repo,
                              command_text=label, kind="ack", signature=None,
                              ack_pid=os.getpid(), ack_pid_start=None)
