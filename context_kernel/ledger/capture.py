@@ -15,6 +15,7 @@ from pathlib import Path
 
 from ..memory.storage import StorageEngine
 from .commands import SNAPSHOT, classify, leading_cd, signature
+from .gc import maybe_collect_in_background
 from .gitutil import RepoInfo, repo_id, repo_info
 from .hint import load_shown, regression_hint, save_shown
 from .outcome import decide
@@ -118,6 +119,8 @@ class CommandCapture:
         cap = cls(store=store, row_id=row_id, session_id=session_id, command_text=text,
                   kind=kind, repo=repo, data_dir=data_dir)
         cap._pre_snapshot()
+        if cap.snapping:
+            maybe_collect_in_background(data_dir, storage.db_path)
         return cap
 
     @property

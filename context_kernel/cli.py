@@ -1,6 +1,7 @@
 """Command-line entrypoint."""
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import shlex
@@ -17,6 +18,7 @@ from .core import executor
 from .core.orchestrator import Orchestrator, OrchestratorConfig, OrchestratorStats
 from .ledger.capture import CommandCapture, find_root
 from .ledger.commands import extract_command
+from .ledger.gc import collect
 from .ledger.gitutil import repo_id, repo_info
 from .ledger.logview import render_log
 from .ledger.restore import RestoreRefused, find_target, render_note, restore, undo_last
@@ -342,7 +344,8 @@ def cmd_log(session_id: str | None, all_sessions: bool, failed: bool, as_json: b
         elif len(sessions) > 1:
             header += f" · {len(sessions)} sessions"
         click.echo(render_log(rows, header=header,
-                              handles=_first_handles(storage, [r.id for r in rows])))
+                              handles=_first_handles(storage, [r.id for r in rows]),
+                              expired={r.id for r in rows if r.snapshot_note == "expired"}))
 
 
 def _ledger_db(db: Path | None) -> Path:
@@ -406,6 +409,26 @@ def cmd_restore(command_id: int | None, last_green: bool, undo: bool, dry_run: b
             result, rows_since=since, head_then=done_to.head_at_start if done_to else None,
             head_now=repo.head, other_sessions=others, dry_run=dry_run,
         ))
+
+
+@main.command(name="gc")
+@click.option("--quiet", is_flag=True, help="Print nothing.")
+@click.option("--keep-days", default=14, show_default=True, help="Keep snapshots this long.")
+@click.option("--db", default=None, type=click.Path(path_type=Path),
+              help="Path to the ACK SQLite database.")
+def cmd_gc(quiet: bool, keep_days: int, db: Path | None) -> None:
+    """Delete snapshots older than --keep-days. The command log is kept."""
+    db_path = _ledger_db(db)
+    storage = StorageEngine(db_path=db_path)
+    with storage:
+        counts = collect(db_path.parent, LedgerStore(storage), now=time.time(),
+                         keep_days=keep_days)
+    with contextlib.suppress(OSError):
+        (db_path.parent / "last-gc").touch()
+    if not quiet:
+        click.echo(f"ack gc: {counts['expired']} expired, {counts['capped']} over the size cap, "
+                   f"{counts['shadows']} repos checked"
+                   + (f", {counts['errors']} errors" if counts["errors"] else ""))
 
 
 @main.command(name="search")

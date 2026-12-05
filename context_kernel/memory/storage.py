@@ -55,6 +55,10 @@ class StorageEngine:
         self._conn: sqlite3.Connection | None = None
         self._write_lock = threading.Lock()
 
+    @property
+    def db_path(self) -> Path:
+        return self._db_path
+
     def open(self) -> None:
         self._db_path.parent.mkdir(parents=True, exist_ok=True)
         self._conn = sqlite3.connect(

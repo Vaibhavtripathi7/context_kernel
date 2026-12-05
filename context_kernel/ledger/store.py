@@ -105,6 +105,19 @@ class LedgerStore:
             )
             return int(cur.lastrowid)  # type: ignore[arg-type]
 
+    def repo_sessions(self, repo_id: str) -> list[str]:
+        return [r[0] for r in self.storage.conn.execute(
+            "SELECT DISTINCT session_id FROM commands WHERE repo_id = ?", (repo_id,))]
+
+    def mark_expired(self, session_id: str, repo_id: str) -> int:
+        """Note that gc removed this session's snapshots. The note is not part
+        of the row hash, so the chain still verifies."""
+        with self.storage.transaction() as db:
+            return db.execute(
+                "UPDATE commands SET snapshot_note = 'expired' WHERE session_id = ? "
+                "AND repo_id = ? AND (pre_tree IS NOT NULL OR post_tree IS NOT NULL)",
+                (session_id, repo_id)).rowcount
+
     def set_pre(self, row_id: int, tree: str | None, note: str | None) -> None:
         with self.storage.transaction() as db:
             db.execute("UPDATE commands SET pre_tree = ?, snapshot_note = ? WHERE id = ?",

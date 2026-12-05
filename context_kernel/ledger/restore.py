@@ -47,7 +47,8 @@ class RestoreResult:
 
 
 def _pick_green(rows: list[CommandRow]) -> CommandRow | None:
-    passes = [r for r in rows if r.kind == "test" and r.outcome == "pass" and r.pre_tree]
+    passes = [r for r in rows if r.kind == "test" and r.outcome == "pass" and r.pre_tree
+              and r.snapshot_note != "expired"]
     if not passes:
         return None
     fails = [r for r in rows if r.kind == "test" and r.outcome == "fail" and r.signature]
@@ -71,6 +72,8 @@ def find_target(
         row = store.get(command_id)
         if row is None or row.repo_id != repo_id:
             raise RestoreRefused(f"no command #{command_id} in this repo")
+        if row.snapshot_note == "expired":
+            raise RestoreRefused(f"the snapshot for #{command_id} has expired (ack gc)")
         if not row.pre_tree:
             raise RestoreRefused(
                 f"#{command_id} has no snapshot ({row.snapshot_note or 'none was taken'})")
