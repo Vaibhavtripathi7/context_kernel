@@ -1,0 +1,217 @@
+from __future__ import annotations
+
+import hashlib
+import multiprocessing
+import os
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from context_kernel.ledger import snapshot as snapmod
+from context_kernel.ledger.gitutil import GitTimeout, RepoInfo, repo_info
+from context_kernel.ledger.snapshot import SIZE_LIMIT, Shadow
+from tests.conftest import init_repo, sh
+
+BIG = SIZE_LIMIT + 1024 * 1024
+
+
+def shadow_for(repo: Path, tmp_path: Path) -> Shadow:
+    info = repo_info(repo)
+    assert info is not None
+    return Shadow(tmp_path / "data", info)
+
+
+def tree_files(shadow: Shadow, tree: str) -> dict[str, str]:
+    out = subprocess.run(["git", "ls-tree", "-r", "-z", tree], check=True, capture_output=True,  # noqa: S607
+                         env={**os.environ, "GIT_DIR": str(shadow.path)}).stdout
+    files = {}
+    for entry in out.split(b"\0"):
+        if entry:
+            meta, path = entry.split(b"\t", 1)
+            files[path.decode()] = meta.split()[2].decode()
+    return files
+
+
+def blob_id(data: bytes) -> str:
+    return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()  # noqa: S324
+
+
+def git_dir_fingerprint(repo: Path) -> dict[str, str]:
+    out = {}
+    for path in sorted((repo / ".git").rglob("*")):
+        if path.is_file():
+            out[str(path.relative_to(repo))] = hashlib.sha256(path.read_bytes()).hexdigest()
+    return out
+
+
+def test_snapshot_records_tracked_and_untracked(git_repo: Path, tmp_path: Path) -> None:
+    (git_repo / "app.py").write_text("changed\n")
+    (git_repo / "new.txt").write_text("new\n")
+    res = shadow_for(git_repo, tmp_path).snapshot("s1")
+    assert res.tree and res.note is None
+    files = tree_files(shadow_for(git_repo, tmp_path), res.tree)
+    assert files["app.py"] == blob_id(b"changed\n")
+    assert files["new.txt"] == blob_id(b"new\n")
+
+
+def test_snapshot_respects_gitignore(git_repo: Path, tmp_path: Path) -> None:
+    (git_repo / ".gitignore").write_text("*.log\n")
+    (git_repo / "debug.log").write_text("noise\n")
+    shadow = shadow_for(git_repo, tmp_path)
+    files = tree_files(shadow, shadow.snapshot("s1").tree or "")
+    assert ".gitignore" in files and "debug.log" not in files
+
+
+def test_snapshot_respects_user_info_exclude(git_repo: Path, tmp_path: Path) -> None:
+    (git_repo / ".git" / "info").mkdir(exist_ok=True)
+    (git_repo / ".git" / "info" / "exclude").write_text("secret.env\n")
+    (git_repo / "secret.env").write_text("x\n")
+    shadow = shadow_for(git_repo, tmp_path)
+    assert "secret.env" not in tree_files(shadow, shadow.snapshot("s1").tree or "")
+
+
+def test_snapshot_unborn_head(tmp_path: Path) -> None:
+    repo = init_repo(tmp_path / "fresh", commit=False)
+    (repo / "a.py").write_text("a\n")
+    shadow = shadow_for(repo, tmp_path)
+    assert shadow.repo.head is None
+    assert "a.py" in tree_files(shadow, shadow.snapshot("s1").tree or "")
+
+
+def test_snapshot_does_not_touch_user_git(git_repo: Path, tmp_path: Path) -> None:
+    before = git_dir_fingerprint(git_repo)
+    refs = sh(["git", "for-each-ref"], git_repo)
+    shadow = shadow_for(git_repo, tmp_path)
+    for i in range(3):
+        (git_repo / f"f{i}.txt").write_text(str(i))
+        assert shadow.snapshot("s1").tree
+    assert git_dir_fingerprint(git_repo) == before
+    assert sh(["git", "for-each-ref"], git_repo) == refs
+    assert "f0.txt" in sh(["git", "status", "--porcelain"], git_repo)
+
+
+def test_same_tree_reuses_commit(git_repo: Path, tmp_path: Path) -> None:
+    shadow = shadow_for(git_repo, tmp_path)
+    first, second = shadow.snapshot("s1"), shadow.snapshot("s1")
+    assert first.tree == second.tree
+    assert shadow.chain_length("s1") == 1
+    (git_repo / "x").write_text("x")
+    shadow.snapshot("s1")
+    assert shadow.chain_length("s1") == 2
+
+
+def test_size_guard_untracked(git_repo: Path, tmp_path: Path) -> None:
+    (git_repo / "data.bin").write_bytes(b"\0" * BIG)
+    shadow = shadow_for(git_repo, tmp_path)
+    res = shadow.snapshot("s1")
+    assert "data.bin" in res.skipped
+    assert "data.bin" not in tree_files(shadow, res.tree or "")
+
+
+def test_size_guard_grown_file(git_repo: Path, tmp_path: Path) -> None:
+    shadow = shadow_for(git_repo, tmp_path)
+    (git_repo / "grows.log.txt").write_text("small\n")
+    assert "grows.log.txt" in tree_files(shadow, shadow.snapshot("s1").tree or "")
+    (git_repo / "grows.log.txt").write_bytes(b"\1" * BIG)
+    res = shadow.snapshot("s1")
+    assert "grows.log.txt" in res.skipped
+    assert "grows.log.txt" not in tree_files(shadow, res.tree or "")
+
+
+def test_size_guard_releases_shrunk_file(git_repo: Path, tmp_path: Path) -> None:
+    shadow = shadow_for(git_repo, tmp_path)
+    (git_repo / "data.bin").write_bytes(b"\0" * BIG)
+    shadow.snapshot("s1")
+    (git_repo / "data.bin").write_bytes(b"small")
+    res = shadow.snapshot("s1")
+    assert res.skipped == ()
+    assert "data.bin" in tree_files(shadow, res.tree or "")
+
+
+def test_byte_exact_crlf(git_repo: Path, tmp_path: Path) -> None:
+    (git_repo / ".gitattributes").write_text("* text=auto\n")
+    original = b"one\r\ntwo\r\n"
+    (git_repo / "win.txt").write_bytes(original)
+    shadow = shadow_for(git_repo, tmp_path)
+    tree = shadow.snapshot("s1").tree or ""
+    (git_repo / "win.txt").write_bytes(b"changed\n")
+    shadow.checkout(tree, ["win.txt"])
+    assert (git_repo / "win.txt").read_bytes() == original
+
+
+def test_snapshot_timeout_returns_note(git_repo: Path, tmp_path: Path,
+                                       monkeypatch: pytest.MonkeyPatch) -> None:
+    def slow(*_a: object, **_k: object) -> None:
+        raise GitTimeout("slow")
+    shadow = shadow_for(git_repo, tmp_path)
+    shadow.ensure()
+    monkeypatch.setattr(snapmod, "git", slow)
+    res = shadow.snapshot("s1")
+    assert res.tree is None and res.note == "timeout"
+
+
+def test_snapshot_error_returns_note(git_repo: Path, tmp_path: Path) -> None:
+    info = repo_info(git_repo)
+    assert info is not None
+    broken = RepoInfo(root=info.root / "missing", git_dir=info.git_dir,
+                      common_dir=info.common_dir, head=info.head, branch=info.branch)
+    res = Shadow(tmp_path / "data", broken).snapshot("s1")
+    assert res.tree is None and (res.note or "").startswith("error")
+
+
+def _snap_worker(args: tuple[str, str, int]) -> str | None:
+    repo, data, i = args
+    info = repo_info(Path(repo))
+    assert info is not None
+    Path(repo, f"w{i}.txt").write_text(str(i))
+    return Shadow(Path(data), info).snapshot("par", timeout=20).tree
+
+
+def test_parallel_snapshots_linear_chain(git_repo: Path, tmp_path: Path) -> None:
+    shadow = shadow_for(git_repo, tmp_path)
+    shadow.ensure()
+    ctx = multiprocessing.get_context("fork")
+    with ctx.Pool(8) as pool:
+        trees = pool.map(_snap_worker, [(str(git_repo), str(tmp_path / "data"), i)
+                                        for i in range(8)])
+    assert all(trees)
+    on_chain = set(shadow.chain_trees("par"))
+    assert set(trees) <= on_chain  # type: ignore[operator]
+    merges = subprocess.run(["git", "rev-list", "--min-parents=2", "refs/sessions/par"],  # noqa: S607
+                            capture_output=True, text=True, check=True,
+                            env={**os.environ, "GIT_DIR": str(shadow.path)}).stdout
+    assert merges == ""
+
+
+def test_worktree_shadow_uses_common_objects(git_repo: Path, tmp_path: Path) -> None:
+    wt = tmp_path / "wt"
+    sh(["git", "worktree", "add", "-q", "-b", "side", str(wt)], git_repo)
+    shadow = shadow_for(wt, tmp_path)
+    (wt / "side.txt").write_text("s")
+    files = tree_files(shadow, shadow.snapshot("s1").tree or "")
+    assert "side.txt" in files and "app.py" in files and ".git" not in files
+    alternates = (shadow.path / "objects" / "info" / "alternates").read_text().strip()
+    assert alternates == str((git_repo / ".git" / "objects").resolve())
+    assert shadow.path != shadow_for(git_repo, tmp_path).path
+
+
+def test_split_index_not_copied(git_repo: Path, tmp_path: Path) -> None:
+    sh(["git", "config", "core.splitIndex", "true"], git_repo)
+    sh(["git", "update-index", "--split-index"], git_repo)
+    (git_repo / "new.py").write_text("n\n")
+    shadow = shadow_for(git_repo, tmp_path)
+    files = tree_files(shadow, shadow.snapshot("s1").tree or "")
+    assert {"app.py", "new.py"} <= set(files)
+
+
+def test_diff_and_missing_blobs(git_repo: Path, tmp_path: Path) -> None:
+    shadow = shadow_for(git_repo, tmp_path)
+    a = shadow.snapshot("s1").tree or ""
+    (git_repo / "app.py").write_text("v2\n")
+    (git_repo / "b.txt").write_text("b\n")
+    b = shadow.snapshot("s1").tree or ""
+    assert {(c.status, c.path) for c in shadow.diff(a, b)} == {("M", "app.py"), ("A", "b.txt")}
+    assert shadow.missing_blobs(b) == []
+    assert shadow.blob_of(b, "b.txt") == blob_id(b"b\n")
+    assert shadow.blob_of(b, "nope") is None
