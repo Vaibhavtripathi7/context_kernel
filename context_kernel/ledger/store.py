@@ -179,13 +179,21 @@ class LedgerStore:
             )
         ]
 
-    def recent_session(self, repo_id: str | None, since: float) -> str | None:
+    def recent_session(
+        self, repo_id: str | None, since: float, agent: str | None = None
+    ) -> str | None:
+        """The newest session with a command in this repo since `since`,
+        optionally only sessions started by `agent`."""
         if repo_id is None:
             return None
+        sql = ("SELECT c.session_id FROM commands c JOIN sessions s USING (session_id) "
+               "WHERE c.repo_id = ? AND c.started_at >= ?")
+        args: list[object] = [repo_id, since]
+        if agent is not None:
+            sql += " AND s.agent_command = ?"
+            args.append(agent)
         row = self.storage.conn.execute(
-            "SELECT session_id FROM commands WHERE repo_id = ? AND started_at >= ? "
-            "ORDER BY started_at DESC LIMIT 1",
-            (repo_id, since),
+            sql + " ORDER BY c.started_at DESC LIMIT 1", args
         ).fetchone()
         return row[0] if row else None
 

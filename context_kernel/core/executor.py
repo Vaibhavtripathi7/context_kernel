@@ -17,6 +17,7 @@ import signal
 import tempfile
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from types import FrameType
@@ -24,9 +25,12 @@ from types import FrameType
 from .orchestrator import Orchestrator
 
 _BASH_TOOL_MARKERS = (" eval ", "pwd -P >|")
-_ACK_READER        = re.compile(r"""(?:^|[\s/'"(;&|])ack['"]?\s+(?:recall|search)(?=[\s'"]|$)""")
+_ACK_READER        = re.compile(
+    r"""(?:^|[\s/'"(;&|])ack['"]?\s+(?:recall|search|log|restore|receipt|gc)(?=[\s'"]|$)"""
+)
 _SNAPSHOT_SHELL    = re.compile(r"snapshot-(bash|zsh)-")
 _FORWARDED_SIGNALS = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
+TAIL_BYTES         = 16 * 1024
 
 
 def is_bash_tool_script(script: str) -> bool:
@@ -36,8 +40,8 @@ def is_bash_tool_script(script: str) -> bool:
 
 
 def invokes_ack_reader(script: str) -> bool:
-    """True if the script runs `ack recall` or `ack search`, whose output must
-    never be pruned again."""
+    """True if the script runs one of ACK's own commands (recall, search, log,
+    restore, receipt, gc), whose output must never be pruned again."""
     return bool(_ACK_READER.search(script))
 
 
@@ -89,11 +93,22 @@ class ExecTiming:
 
 
 def run_piped(
-    argv: list[str], orch: Orchestrator, out_fd: int, timing: ExecTiming | None = None
+    argv: list[str],
+    orch: Orchestrator,
+    out_fd: int,
+    timing: ExecTiming | None = None,
+    on_exit: Callable[[int, bytes], bytes] | None = None,
 ) -> int:
     """Run argv with stdout and stderr on one pipe, streaming its output through
-    orch to out_fd. Returns the command's exit code (128 + signal if killed)."""
+    orch to out_fd. Returns the command's exit code (128 + signal if killed).
+
+    on_exit gets the exit code and the last TAIL_BYTES of raw output once the
+    command's shell has exited and its output is flushed. Whatever it returns
+    is written after that output, before anything the command left running
+    in the background is handed off, so the two never interleave.
+    """
     timing = timing or ExecTiming()
+    tail = bytearray()
     r, w = os.pipe()
     pid = os.fork()
     if pid == 0:  # child
@@ -123,7 +138,7 @@ def run_piped(
     if threading.current_thread() is threading.main_thread():
         previous = {sig: signal.signal(sig, forward) for sig in _FORWARDED_SIGNALS}
     try:
-        status = _pump(r, pid, orch, out_fd, timing)
+        status = _pump(r, pid, orch, out_fd, timing, tail)
     except BaseException:
         os.close(r)
         raise
@@ -131,17 +146,30 @@ def run_piped(
         for sig, handler in previous.items():
             signal.signal(sig, handler)
 
-    if not orch.output_closed:
+    code = os.waitstatus_to_exitcode(status)
+    code = 128 - code if code < 0 else code
+    reading = not orch.output_closed  # _pump closed r if the reader went away
+    if reading:
         orch.flush(out_fd, final=True)
+    extra = b""
+    if on_exit is not None:
+        try:
+            extra = on_exit(code, bytes(tail))
+        except Exception:  # noqa: BLE001
+            extra = b""
+    if reading:
+        if extra and not orch.output_closed:
+            orch._emit(out_fd, extra)
         if orch.output_closed:
             os.close(r)
         else:
             _hand_off(r, out_fd)
-    code = os.waitstatus_to_exitcode(status)
-    return 128 - code if code < 0 else code
+    return code
 
 
-def _pump(r: int, pid: int, orch: Orchestrator, out_fd: int, timing: ExecTiming) -> int:
+def _pump(
+    r: int, pid: int, orch: Orchestrator, out_fd: int, timing: ExecTiming, tail: bytearray
+) -> int:
     """Read until the command's shell exits or our output is closed, flushing
     on silence, on max hold, or when the buffer is full. Returns the raw wait
     status."""
@@ -169,6 +197,8 @@ def _pump(r: int, pid: int, orch: Orchestrator, out_fd: int, timing: ExecTiming)
             if not orch.buffered_bytes:
                 first = time.monotonic()
             orch.feed(chunk)
+            tail += chunk
+            del tail[:-TAIL_BYTES]
             last = time.monotonic()
 
         if orch.buffered_bytes:

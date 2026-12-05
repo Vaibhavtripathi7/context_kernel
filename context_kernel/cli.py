@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 import re
+import shlex
 import sys
 import time
 from collections.abc import Callable
@@ -14,6 +15,9 @@ import click
 from . import claude_hook
 from .core import executor
 from .core.orchestrator import Orchestrator, OrchestratorConfig, OrchestratorStats
+from .ledger.capture import CommandCapture
+from .ledger.commands import extract_command
+from .ledger.session import WORKTREE_AGENT
 from .memory.storage import _DEFAULT_DB, StorageEngine
 from .pruners.shell_pruner import ShellPruner
 
@@ -186,20 +190,30 @@ def cmd_exec(
         argv  = [shell, "-c", script]
         if executor.invokes_ack_reader(script):
             _exec_or_die(shell, argv)  # ACK's own readers are never pruned again
-        session_id = session_id or os.environ.get("CLAUDE_CODE_SESSION_ID")
         agent = "claude"
+        command_text = extract_command(script) or script
     else:
         argv  = list(command)
-        agent = " ".join(argv)
+        agent = WORKTREE_AGENT
+        command_text = shlex.join(argv)
 
     try:
         db_path, fallback = (db, False) if db else executor.writable_archive(_DEFAULT_DB)
         storage = StorageEngine(db_path=db_path)
         storage.open()
-        if session_id:
-            storage.ensure_session(session_id, agent)
+        capture = CommandCapture.start(
+            storage=storage, explicit_session=session_id, env=os.environ, cwd=Path.cwd(),
+            command_text=command_text, data_dir=db_path.parent, agent=agent,
+        )
+        if capture is not None:
+            session_id = capture.session_id
         else:
-            session_id = storage.create_session(agent).session_id
+            session_id = session_id or (
+                os.environ.get("CLAUDE_CODE_SESSION_ID") if claude_script else None)
+            if session_id:
+                storage.ensure_session(session_id, agent)
+            else:
+                session_id = storage.create_session(agent).session_id
         hint = executor.recall_hint(
             Path(sys.argv[0]), db_path, explicit_db=fallback or db is not None
         )
@@ -214,6 +228,7 @@ def cmd_exec(
                 archive_unpruned_max_bytes=_EXEC_ARCHIVE_UNPRUNED_MAX,
             ),
         )
+        orch.command_id = capture.row_id if capture else None
     except Exception:  # noqa: BLE001
         # ACK must never be the reason a command fails: run it unmodified.
         try:
@@ -222,7 +237,8 @@ def cmd_exec(
             click.echo(f"ack: cannot run {argv[0]}: {exc.strerror}", err=True)
             sys.exit(127)
 
-    code = executor.run_piped(argv, orch, sys.stdout.fileno())
+    code = executor.run_piped(argv, orch, sys.stdout.fileno(),
+                              on_exit=capture.finish if capture else None)
     try:
         storage.close()
     except Exception:  # noqa: BLE001
