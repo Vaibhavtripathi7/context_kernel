@@ -1,6 +1,7 @@
 """`ack exec` writes a ledger row for every command, without ever failing it."""
 from __future__ import annotations
 
+import json
 import os
 import sqlite3
 import stat
@@ -11,6 +12,12 @@ from pathlib import Path
 import pytest
 
 from context_kernel.core.executor import invokes_ack_reader
+from context_kernel.ledger import gitutil
+from context_kernel.ledger import snapshot as snapmod
+from context_kernel.ledger.capture import CommandCapture
+from context_kernel.ledger.snapshot import SIZE_LIMIT, Shadow, SnapResult
+from context_kernel.ledger.store import CommandRow
+from context_kernel.memory.storage import StorageEngine
 from tests.conftest import claude_script, init_repo, run_ack
 
 pytestmark = pytest.mark.integration
@@ -118,3 +125,81 @@ def test_ack_session_env_is_used(git_repo: Path, tmp_path: Path) -> None:
 def test_ack_log_is_not_pruned() -> None:
     for sub in ("log", "restore --last-green", "receipt", "gc"):
         assert invokes_ack_reader(f"x && eval 'ack {sub}' < /dev/null")
+
+
+# ── snapshots in the capture path (task 9) ─────────────────────────────────
+
+def _capture(repo: Path, tmp_path: Path, cmd: str, session: str = "s") -> CommandCapture:
+    storage = StorageEngine(db_path=tmp_path / "unit.db")
+    storage.open()
+    cap = CommandCapture.start(storage=storage, explicit_session=session, env={}, cwd=repo,
+                               command_text=cmd, data_dir=tmp_path / "data", agent="claude")
+    assert cap is not None
+    return cap
+
+
+def _row(cap: CommandCapture) -> CommandRow:
+    row = cap.store.get(cap.row_id)
+    assert row is not None
+    return row
+
+
+def test_test_command_has_pre_tree_only(git_repo: Path, tmp_path: Path) -> None:
+    cap = _capture(git_repo, tmp_path, "pytest -q")
+    cap.finish(0, b"== 1 passed in 0.1s ==")
+    row = _row(cap)
+    assert row.pre_tree and row.post_tree is None and row.outcome == "pass"
+
+
+def test_write_command_counts_files_changed(git_repo: Path, tmp_path: Path) -> None:
+    db = tmp_path / "k.db"
+    # Claude writes its cwd file outside the repo; keep it there.
+    run_ack(["exec", "--claude", "--db", str(db),
+             claude_script("sed -i s/sum/len/ app.py", tmp_path)], git_repo)
+    (row,) = commands(db)
+    assert row["kind"] == "write"
+    assert row["files_changed"] == 1
+    assert row["pre_tree"] and row["post_tree"] and row["pre_tree"] != row["post_tree"]
+
+
+def test_read_command_makes_no_git_call(git_repo: Path, tmp_path: Path,
+                                        monkeypatch: pytest.MonkeyPatch) -> None:
+    def forbidden(*_a: object, **_k: object) -> None:
+        raise AssertionError("git was called for a read command")
+    monkeypatch.setattr(gitutil, "git", forbidden)
+    monkeypatch.setattr(snapmod, "git", forbidden)
+    cap = _capture(git_repo, tmp_path, "ls -la")
+    assert cap.finish(0, b"") == b""
+    row = _row(cap)
+    assert row.kind == "read" and row.repo_root == str(git_repo.resolve())
+
+
+def test_breaker_trips_after_two_timeouts(git_repo: Path, tmp_path: Path,
+                                          monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(Shadow, "snapshot",
+                        lambda *_a, **_k: SnapResult(None, "timeout", ()))
+    outputs, rows = [], []
+    for _ in range(3):
+        cap = _capture(git_repo, tmp_path, "rm -f nothing")
+        outputs.append(cap.finish(0, b""))
+        rows.append(_row(cap))
+    assert [r.snapshot_note for r in rows] == ["timeout", "timeout", "disabled"]
+    assert outputs[0] == b"" and outputs[2] == b""
+    assert b"snapshots are off" in outputs[1]
+
+
+def test_outside_git_records_not_git(tmp_path: Path) -> None:
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    cap = _capture(plain, tmp_path, "rm -f x")
+    cap.finish(0, b"")
+    row = _row(cap)
+    assert row.snapshot_note == "not_git" and row.pre_tree is None and row.repo_id is None
+
+
+def test_size_guard_skips_are_noted(git_repo: Path, tmp_path: Path) -> None:
+    (git_repo / "big.bin").write_bytes(b"\0" * (SIZE_LIMIT + 10))
+    cap = _capture(git_repo, tmp_path, "make")
+    cap.finish(0, b"")
+    note = _row(cap).snapshot_note or ""
+    assert note.startswith("skipped_size:") and json.loads(note.split(":", 1)[1]) == ["big.bin"]

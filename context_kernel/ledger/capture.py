@@ -6,6 +6,7 @@ keeps its exit code.
 """
 from __future__ import annotations
 
+import json
 import os
 import time
 from collections.abc import Mapping
@@ -13,12 +14,24 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ..memory.storage import StorageEngine
-from .commands import classify, leading_cd, signature
+from .commands import SNAPSHOT, classify, leading_cd, signature
 from .gitutil import RepoInfo, repo_id, repo_info
 from .outcome import decide
 from .redact import redact_secrets
 from .session import resolve_session
+from .snapshot import Shadow, SnapResult
 from .store import LedgerStore
+
+BREAKER_TIMEOUTS = 2
+BREAKER_NOTICE = b"ack: snapshots are off in this repo for this session (too slow)\n"
+
+
+def _note(res: SnapResult) -> str | None:
+    if res.note:
+        return res.note
+    if res.skipped:
+        return "skipped_size:" + json.dumps(list(res.skipped))[:2000]
+    return None
 
 
 def find_root(start: Path) -> Path | None:
@@ -58,6 +71,9 @@ class CommandCapture:
     kind:         str
     repo:         RepoInfo | None
     data_dir:     Path
+    pre_tree:     str | None = None
+    snapping:     bool = False
+    was_open:     bool = False
 
     @classmethod
     def start(
@@ -97,12 +113,50 @@ class CommandCapture:
             )
         except Exception:  # noqa: BLE001
             return None
-        return cls(store=store, row_id=row_id, session_id=session_id, command_text=text,
-                   kind=kind, repo=repo, data_dir=data_dir)
+        cap = cls(store=store, row_id=row_id, session_id=session_id, command_text=text,
+                  kind=kind, repo=repo, data_dir=data_dir)
+        cap._pre_snapshot()
+        return cap
+
+    @property
+    def shadow(self) -> Shadow | None:
+        return Shadow(self.data_dir, self.repo) if self.repo else None
+
+    def _breaker_open(self) -> bool:
+        rid = repo_id(self.repo.root) if self.repo else None
+        return rid is not None and self.store.timeouts(self.session_id, rid) >= BREAKER_TIMEOUTS
+
+    def _pre_snapshot(self) -> None:
+        try:
+            if not SNAPSHOT[self.kind][0]:
+                return
+            self.was_open = self._breaker_open()
+            if self.repo is None:
+                self.store.set_pre(self.row_id, None, "not_git")
+            elif self.was_open:
+                self.store.set_pre(self.row_id, None, "disabled")
+            else:
+                self.snapping = True
+                res = self.shadow.snapshot(self.session_id)  # type: ignore[union-attr]
+                self.pre_tree = res.tree
+                self.store.set_pre(self.row_id, res.tree, _note(res))
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _post_snapshot(self) -> tuple[str | None, int | None, str | None]:
+        """(post tree, files changed, note) for kinds that snapshot afterwards."""
+        if not (self.snapping and SNAPSHOT[self.kind][1]) or self._breaker_open():
+            return None, None, None
+        res = self.shadow.snapshot(self.session_id)  # type: ignore[union-attr]
+        changed = None
+        if res.tree and self.pre_tree:
+            changed = len(self.shadow.diff(self.pre_tree, res.tree))  # type: ignore[union-attr]
+        return res.tree, changed, "timeout" if res.note == "timeout" else None
 
     def finish(self, exit_code: int, tail: bytes) -> bytes:
         """Finalise the row. Returns text to append to the command's output."""
         try:
+            post_tree, changed, note = self._post_snapshot()
             outcome = decide(self.command_text, self.kind, exit_code, tail)
             self.store.finish(
                 self.row_id, exit_code=exit_code, status="done",
@@ -110,8 +164,10 @@ class CommandCapture:
                 tests_passed=outcome.passed if outcome else None,
                 tests_failed=outcome.failed if outcome else None,
                 outcome_source=outcome.source if outcome else None,
-                post_tree=None, files_changed=None, note=None,
+                post_tree=post_tree, files_changed=changed, note=note,
             )
+            if self.snapping and not self.was_open and self._breaker_open():
+                return BREAKER_NOTICE
         except Exception:  # noqa: BLE001
             return b""
         return b""
