@@ -81,7 +81,7 @@ def test_hint_written_before_handoff(git_repo: Path, tmp_path: Path) -> None:
         "from app import total\n\ndef test_total():\n    assert total([1, 2]) == 3\n")
     db = str(tmp_path / "k.db")
     py = f"{sys.executable} -m pytest -q -p no:cacheprovider"
-    for cmd in (f"{py} 2>&1 | tail -2", "sed -i s/sum/len/ app.py",
+    for cmd in (f"{py} 2>&1 | tail -2", "sed -i 's/sum(xs)/sum(xs) - 1/' app.py",
                 f"{py} 2>&1 | tail -2; (sleep 1; echo late) &"):
         res = run_ack(["exec", "--claude", "--db", db, claude_script(cmd, tmp_path)], git_repo)
     out = res.stdout

@@ -325,14 +325,14 @@ def test_cli_restore_last_green_end_to_end(git_repo: Path, tmp_path: Path) -> No
     db = str(tmp_path / "k.db")
     pytest_cmd = f"{sys.executable} -m pytest -q -p no:cacheprovider 2>&1 | tail -2"
     ack_bin = Path(sys.executable).parent / "ack"
-    steps = [pytest_cmd, "sed -i s/sum/len/ app.py", pytest_cmd,
+    steps = [pytest_cmd, "sed -i 's/sum(xs)/sum(xs) - 1/' app.py", pytest_cmd,
              f"{ack_bin} restore --last-green --db {db}"]
     outs = [run_ack(["exec", "--claude", "--db", db, claude_script(c, tmp_path)], git_repo)
             for c in steps]
     assert "1 passed" in outs[0].stdout and "1 failed" in outs[2].stdout
     assert "ack: restored 1 file to" in outs[3].stdout, outs[3].stdout + outs[3].stderr
     assert "reverted  app.py" in outs[3].stdout
-    assert "sum(xs)" in (git_repo / "app.py").read_text()
+    assert (git_repo / "app.py").read_text() == "def total(xs):\n    return sum(xs)\n"
     log = run_ack(["log", "--db", db], git_repo).stdout
     assert "ack restore --last-green" in log
 
