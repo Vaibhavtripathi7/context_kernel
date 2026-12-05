@@ -1,8 +1,8 @@
 """Command-line entrypoint."""
 from __future__ import annotations
 
+import json
 import os
-import re
 import shlex
 import sys
 import time
@@ -15,27 +15,17 @@ import click
 from . import claude_hook
 from .core import executor
 from .core.orchestrator import Orchestrator, OrchestratorConfig, OrchestratorStats
-from .ledger.capture import CommandCapture
+from .ledger.capture import CommandCapture, find_root
 from .ledger.commands import extract_command
+from .ledger.gitutil import repo_id
+from .ledger.logview import render_log
 from .ledger.session import WORKTREE_AGENT
+from .ledger.store import LedgerStore
 from .memory.storage import _DEFAULT_DB, StorageEngine
 from .pruners.shell_pruner import ShellPruner
+from .text import sanitize as _sanitize
 
 _USD_PER_MILLION_INPUT_TOKENS = 3.0
-
-_ANSI_OSC   = re.compile(r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)")
-_ANSI_CSI   = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
-_ANSI_OTHER = re.compile(r"\x1b[@-Z\\-_]")
-_CTRL_CHARS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
-
-
-def _sanitize(text: str) -> str:
-    """Strip escape sequences and control chars from stored output before echo."""
-    text = _ANSI_OSC.sub("", text)
-    text = _ANSI_CSI.sub("", text)
-    text = _ANSI_OTHER.sub("", text)
-    return _CTRL_CHARS.sub("", text)
-
 
 def _print_session_summary(
     storage: StorageEngine,
@@ -280,6 +270,75 @@ def cmd_hook_uninstall(user_scope: bool) -> None:
         click.echo(f"ack: {exc}", err=True)
         sys.exit(1)
     click.echo(f"Removed from {target}." if target else "ACK was not installed there.")
+
+
+def _ledger_scope(store: LedgerStore, storage: StorageEngine) -> str | None:
+    """The session `ack log` and `ack restore` act on by default: Claude's or
+    ACK_SESSION when set and known, else the newest session in this repo."""
+    for name in (os.environ.get("CLAUDE_CODE_SESSION_ID"), os.environ.get("ACK_SESSION")):
+        if name and storage.get_session(name) is not None:
+            return name
+    root = find_root(Path.cwd())
+    if root is not None:
+        latest = store.recent_session(repo_id(root), 0.0)
+        if latest:
+            return latest
+    row = storage.conn.execute(
+        "SELECT session_id FROM commands ORDER BY started_at DESC LIMIT 1").fetchone()
+    return row[0] if row else None
+
+
+def _first_handles(storage: StorageEngine, ids: list[int]) -> dict[int, int]:
+    if not ids:
+        return {}
+    marks = ",".join("?" * len(ids))
+    return {
+        r[0]: r[1] for r in storage.conn.execute(
+            f"SELECT command_id, MIN(id) FROM log_entries WHERE was_pruned = 1 "  # noqa: S608
+            f"AND command_id IN ({marks}) GROUP BY command_id", ids)
+    }
+
+
+@main.command(name="log")
+@click.option("--session", "session_id", default=None, metavar="ID",
+              help="Show this session (default: the current one).")
+@click.option("--all", "all_sessions", is_flag=True,
+              help="Every session that ran commands in this repo.")
+@click.option("--failed", is_flag=True, help="Only failed tests and non-zero exits.")
+@click.option("--json", "as_json", is_flag=True, help="Print the rows as JSON.")
+@click.option("--db", default=None, type=click.Path(path_type=Path),
+              help="Path to the ACK SQLite database.")
+def cmd_log(session_id: str | None, all_sessions: bool, failed: bool, as_json: bool,
+            db: Path | None) -> None:
+    """Show what the agent ran: one line per command, with its real outcome."""
+    storage = StorageEngine(db_path=db) if db else StorageEngine()
+    with storage:
+        store = LedgerStore(storage)
+        root = find_root(Path.cwd())
+        if all_sessions and root is not None:
+            rows = store.repo_rows(repo_id(root))
+            header = f"all sessions · {root.name}"
+        else:
+            scope = session_id or _ledger_scope(store, storage)
+            rows = store.session_rows(scope) if scope else []
+            header = f"session {scope}" if scope else ""
+        if failed:
+            rows = [r for r in rows if r.outcome == "fail" or (r.exit_code or 0) != 0]
+        if as_json:
+            click.echo(json.dumps([r.as_dict() for r in rows], indent=2))
+            return
+        if not rows:
+            click.echo("No commands recorded.", err=True)
+            sys.exit(1)
+        sessions = {r.session_id for r in rows}
+        started = time.strftime("%H:%M", time.localtime(rows[0].started_at))
+        repo_name = Path(rows[0].repo_root).name if rows[0].repo_root else "no repo"
+        if not all_sessions:
+            header = f"{header} · {repo_name} · started {started} · {len(rows)} commands"
+        elif len(sessions) > 1:
+            header += f" · {len(sessions)} sessions"
+        click.echo(render_log(rows, header=header,
+                              handles=_first_handles(storage, [r.id for r in rows])))
 
 
 @main.command(name="search")
