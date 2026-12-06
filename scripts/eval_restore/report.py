@@ -27,6 +27,8 @@ def _num(values: list[float], fn: str) -> str:
 
 def summarise(rows: list[dict[str, object]]) -> list[str]:
     groups: dict[tuple[str, str], list[dict[str, object]]] = defaultdict(list)
+    invalid = [row for row in rows if row.get("invalid")]
+    rows = [row for row in rows if not row.get("invalid")]
     for row in rows:
         groups[(str(row["set"]), str(row["arm"]))].append(row)
     lines = [f"{'set':<9} {'arm':<9} {'runs':>4} {'success':>8} {'turns p50':>9} "
@@ -48,6 +50,9 @@ def summarise(rows: list[dict[str, object]]) -> list[str]:
             f"{sum(int(r.get('restores') or 0) for r in group):>8} "  # type: ignore[call-overload]
             f"{sum(1 for r in group if r.get('hint_shown')):>5} "
             f"{sum(1 for r in group if r.get('discards')):>8}")
+    if invalid:
+        lines.append(f"({len(invalid)} invalid run{'s' if len(invalid) != 1 else ''} left out: "
+                     "usage limit or no result)")
     return lines
 
 

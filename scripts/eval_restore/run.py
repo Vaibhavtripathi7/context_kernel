@@ -150,6 +150,42 @@ def ledger_facts(db: Path, session: str, repo: Path) -> dict[str, object]:
     return facts
 
 
+def invalid_reason(result: dict[str, object]) -> str | None:
+    """Why a run says nothing about ACK, or None. A run that hit the account's
+    usage limit ends after one turn at no cost; it is redone, never counted."""
+    if not result or "unparsed" in result:
+        return "no_result"
+    text = str(result.get("result") or "").lower()
+    if result.get("is_error") and ("limit" in text or not result.get("total_cost_usd")):
+        return "usage_limit"
+    return None
+
+
+RunKey = tuple[str, str, str, int]
+
+
+def done_keys(out: Path) -> set[RunKey]:
+    """(task, arm, set, repeat) of every valid run already in the results file."""
+    if not out.exists():
+        return set()
+    done = set()
+    for line in out.read_text().splitlines():
+        if line.strip():
+            rec = json.loads(line)
+            if not rec.get("invalid"):
+                done.add((rec["task"], rec["arm"], rec["set"], int(rec["repeat"])))
+    return done
+
+
+def plan_runs(tasks: list[Task], arms: list[str], which: str, *, repeats: int,
+              done: set[RunKey], limit: int | None) -> list[tuple[Task, str, int]]:
+    """Runs still to do: every task once before any repeats (so a batch that
+    stops early still covers the tasks), both arms side by side."""
+    plan = [(task, arm, repeat) for repeat in range(repeats) for task in tasks
+            for arm in arms if (task.name, arm, which, repeat) not in done]
+    return plan[:limit] if limit is not None else plan
+
+
 def one_run(task: Task, *, arm: str, which: str, repeat: int, args: argparse.Namespace,
             ) -> dict[str, object]:
     run_dir = Path(tempfile.mkdtemp(prefix=f"ack-eval-{task.name}-"))
@@ -194,6 +230,7 @@ def one_run(task: Task, *, arm: str, which: str, repeat: int, args: argparse.Nam
     except (json.JSONDecodeError, IndexError):
         result = {"unparsed": out[-500:]}
     usage = result.get("usage") or {}
+    record["invalid"] = invalid_reason(result)
     record.update({
         "turns": result.get("num_turns"),
         "cost_usd": result.get("total_cost_usd"),
@@ -218,11 +255,13 @@ def one_run(task: Task, *, arm: str, which: str, repeat: int, args: argparse.Nam
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--arm", choices=["baseline", "ack"], required=True)
+    ap.add_argument("--arm", choices=["baseline", "ack", "both"], required=True)
     ap.add_argument("--set", dest="which", choices=["recovery", "natural"], default="recovery")
     ap.add_argument("--tasks", type=int, default=len(TASKS))
     ap.add_argument("--only", default="", help="Comma-separated task names.")
     ap.add_argument("--repeats", type=int, default=1)
+    ap.add_argument("--limit", type=int, default=None,
+                    help="Run at most this many new runs, then stop (for batches).")
     ap.add_argument("--max-turns", type=int, default=40)
     ap.add_argument("--model", default="sonnet")
     ap.add_argument("--timeout", type=int, default=900)
@@ -236,18 +275,24 @@ def main() -> int:
         return 2
     chosen = [t for t in TASKS if t.name in args.only.split(",")] if args.only \
         else TASKS[:args.tasks]
+    arms = ["baseline", "ack"] if args.arm == "both" else [args.arm]
+    plan = plan_runs(chosen, arms, args.which, repeats=args.repeats,
+                     done=done_keys(args.out), limit=args.limit)
     total = 0.0
-    for task in chosen:
-        for repeat in range(args.repeats):
-            rec = one_run(task, arm=args.arm, which=args.which, repeat=repeat, args=args)
-            with open(args.out, "a") as fh:
-                fh.write(json.dumps(rec) + "\n")
-            total += float(rec.get("cost_usd") or 0)
-            print(f"{task.name:<10} {args.arm:<8} turns={rec['turns']} "
-                  f"suite={rec['suite_pass']} heldout={rec['heldout_pass']} "
-                  f"restores={rec['restores']} hint={rec['hint_shown']} "
-                  f"discards={len(rec['discards'])} "  # type: ignore[arg-type]
-                  f"cost=${rec.get('cost_usd') or 0:.3f} total=${total:.2f}", flush=True)
+    for task, arm, repeat in plan:
+        rec = one_run(task, arm=arm, which=args.which, repeat=repeat, args=args)
+        with open(args.out, "a") as fh:
+            fh.write(json.dumps(rec) + "\n")
+        total += float(rec.get("cost_usd") or 0)
+        if rec["invalid"] == "usage_limit":
+            print(f"{task.name:<10} {arm:<8} hit the usage limit: stopping; rerun later "
+                  "and it resumes here", flush=True)
+            return 3
+        print(f"{task.name:<10} {arm:<8} r{repeat} turns={rec['turns']} "
+              f"suite={rec['suite_pass']} heldout={rec['heldout_pass']} "
+              f"restores={rec['restores']} hint={rec['hint_shown']} "
+              f"discards={len(rec['discards'])} "  # type: ignore[arg-type]
+              f"cost=${rec.get('cost_usd') or 0:.3f} total=${total:.2f}", flush=True)
     return 0
 
 
