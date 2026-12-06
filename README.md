@@ -11,7 +11,7 @@ Your agent sees the signal. The full log is one `ack recall` away, for you *and*
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 ![Python](https://img.shields.io/badge/python-3.10%2B-blue.svg)
 ![Platform](https://img.shields.io/badge/platform-POSIX-lightgrey.svg)
-![Tests](https://img.shields.io/badge/tests-424%20passing-brightgreen.svg)
+![Tests](https://img.shields.io/badge/tests-487%20passing-brightgreen.svg)
 
 ---
 
@@ -359,7 +359,7 @@ window to begin with. Issues and PRs against any layer are welcome.
 - **Heuristic by design.** Pruners are fast, deterministic, and free; a new output format needs a new pruner (easy to write, see above).
 - **Claude Code first.** `ack hook install` targets Claude Code. Other agents can use `ack exec`.
 - **pytest's own failure format is not pruned yet.** Plain Python tracebacks, Rust/GCC errors and log floods are.
-- **Snapshots skip files over 8 MB and folders with more than 5,000 untracked files**, plus caches and virtualenvs (`__pycache__`, `node_modules`, `.venv`). Restore leaves such files as they are and says so.
+- **Snapshots skip files over 8 MB and folders with more than 5,000 untracked files (counted through subfolders)**, plus caches and virtualenvs (`__pycache__`, `node_modules`, `.venv`). Restore leaves such files as they are and says so.
 - **Restore cannot undo what happened outside the repo**: commits, pushed branches, installed packages, databases. The note after a restore lists the commands it knows about.
 - **Snapshots on very large repos cost about 0.2 s per writing command** (60,000 files). A snapshot that takes over 1.5 s is skipped, and after two skipped or failed snapshots they stay off for the session.
 - **Sandboxed Claude sessions** archive to `$TMPDIR/ack/kernel.db`, because the home directory is read-only there; the banner's recall command points at it.
