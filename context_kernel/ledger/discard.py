@@ -8,6 +8,8 @@ command that brings it back.
 """
 from __future__ import annotations
 
+import shlex
+
 from .commands import runs_git_stash
 from .snapshot import Shadow
 from .store import CommandRow
@@ -48,5 +50,8 @@ def discard_note(paths: list[str], row_id: int, restore_cmd: str) -> str:
     more = f" (+{len(paths) - MAX_NAMES} more)" if len(paths) > MAX_NAMES else ""
     files = "1 file" if len(paths) == 1 else f"{len(paths)} files"
     back = restore_cmd.replace("--last-green", str(row_id), 1)
+    if len(paths) <= MAX_NAMES:
+        # Only the lost files, so following this cannot undo later work.
+        back += "".join(f" --only {shlex.quote(p)}" for p in paths)
     return (f"ack: this discarded uncommitted work in {files} that no commit has: "
             f"{names}{more}.\n     It was saved just before. Bring it back: {back}\n")

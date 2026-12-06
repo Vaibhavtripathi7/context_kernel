@@ -35,7 +35,8 @@ def test_git_restore_names_lost_work(git_repo: Path, tmp_path: Path) -> None:
     wip(git_repo)
     out = run(git_repo, tmp_path, "git restore app.py").decode()
     assert "discarded uncommitted work" in out and "app.py" in out
-    assert re.search(r"ack restore \d+\n", out)
+    # Only the lost files: following the advice cannot undo anything else.
+    assert re.search(r"ack restore \d+ --only app\.py\n", out)
 
 
 def test_checkout_dot_names_lost_work(git_repo: Path, tmp_path: Path) -> None:
