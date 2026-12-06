@@ -104,3 +104,23 @@ def test_hint_matches_across_runners(git_repo: Path, tmp_path: Path) -> None:
     (git_repo / "app.py").write_text("broken\n")
     _, out = run(git_repo, tmp_path, "python3 -m pytest -x 2>&1 | tail -3", FAIL)
     assert b"`pytest` passed at" in out
+
+
+def test_hint_names_work_only_the_snapshot_has(git_repo: Path, tmp_path: Path) -> None:
+    (git_repo / "app.py").write_text("def total(xs):\n    return sum(xs)\n\n# wip\n")
+    (git_repo / "feature.py").write_text("new work\n")
+    (git_repo / "README").write_text("committed\n")
+    run(git_repo, tmp_path, "pytest", PASS)
+    (git_repo / "app.py").unlink()
+    (git_repo / "feature.py").unlink()
+    _, out = run(git_repo, tmp_path, "pytest", FAIL)
+    text = out.decode()
+    assert "In no commit, only in that snapshot: app.py, feature.py." in text
+    assert "README" not in text.split("only in that snapshot")[1]
+
+
+def test_hint_omits_snapshot_line_when_all_committed(git_repo: Path, tmp_path: Path) -> None:
+    run(git_repo, tmp_path, "pytest", PASS)
+    (git_repo / "app.py").write_text("broken\n")
+    _, out = run(git_repo, tmp_path, "pytest", FAIL)
+    assert b"only in that snapshot" not in out

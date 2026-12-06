@@ -67,4 +67,21 @@ def regression_hint(
         names = ", ".join(" ".join(p.split()) for p in changed[:MAX_NAMES])
         count = f" ({len(changed)} files)" if len(changed) > MAX_NAMES else ""
         second = f"Changed since: {names}{count}."
+    only = _only_in_snapshot(shadow, green.pre_tree or "", changed) if changed else []
+    if only:
+        names = ", ".join(" ".join(p.split()) for p in only[:MAX_NAMES])
+        more = f" (+{len(only) - MAX_NAMES} more)" if len(only) > MAX_NAMES else ""
+        second += f" In no commit, only in that snapshot: {names}{more}."
     return f"{first}\n     {second} Go back: {restore_cmd}\n"
+
+
+def _only_in_snapshot(shadow: Shadow, green_tree: str, changed: list[str]) -> list[str]:
+    """Changed files whose passing version differs from HEAD: uncommitted work
+    that `git restore` cannot bring back."""
+    try:
+        head = shadow.head_tree("HEAD")
+    except Exception:  # noqa: BLE001 (unborn HEAD: every file is uncommitted)
+        return changed
+    wanted = set(changed)
+    return sorted(c.path for c in shadow.diff(head, green_tree)
+                  if c.status != "D" and c.path in wanted)
