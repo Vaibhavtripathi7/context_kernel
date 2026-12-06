@@ -11,7 +11,7 @@ Your agent sees the signal. The full log is one `ack recall` away, for you *and*
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 ![Python](https://img.shields.io/badge/python-3.10%2B-blue.svg)
 ![Platform](https://img.shields.io/badge/platform-POSIX-lightgrey.svg)
-![Tests](https://img.shields.io/badge/tests-497%20passing-brightgreen.svg)
+![Tests](https://img.shields.io/badge/tests-501%20passing-brightgreen.svg)
 
 ---
 
