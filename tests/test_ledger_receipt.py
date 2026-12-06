@@ -325,3 +325,17 @@ def test_cli_receipt_pr_head_unknown(env: Env, tmp_path: Path) -> None:
     res = run_ack(["receipt", "--pr", "7", "--yes", "--db", str(env.db)], env.repo,
                   env=fake_gh(tmp_path))
     assert res.returncode == 1 and "could not read the commit PR #7 is at" in res.stderr
+
+
+def test_receipt_shows_a_smaller_run_than_usual(env: Env) -> None:
+    env.run("pytest", b"== 487 passed in 9.0s ==")
+    env.run("pytest tests", b"== 40 passed in 0.4s ==")
+    r = env.receipt(base=None)
+    assert r.verdict == "tested_as_committed" and r.green is not None
+    assert r.green["total"] == 40 and r.green["largest"] == 487
+    assert "the largest run recorded in this repo ran 487" in render_markdown(r)
+
+
+def test_receipt_quiet_when_run_is_the_largest(env: Env) -> None:
+    env.run("pytest", PASS)
+    assert "largest run" not in render_markdown(env.receipt(base=None))

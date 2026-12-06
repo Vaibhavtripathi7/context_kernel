@@ -210,6 +210,7 @@ def build_receipt(
             else green.tests_passed + (green.tests_failed or 0),
             "at": green.started_at,
             "tree": green.pre_tree,
+            "largest": _largest_run(store, green),
         }
         receipt.untracked_at_test = sorted(p for p in green_entries if p not in head_entries)
         if changed:
@@ -239,11 +240,26 @@ def _plural(n: int, word: str) -> str:
     return f"{n} {word}" + ("" if n == 1 else "s")
 
 
+def _largest_run(store: LedgerStore, green: CommandRow) -> int | None:
+    """The most tests any run with the same test runner reported in this repo.
+    A passing run far below it ran part of the suite, whatever its arguments
+    looked like; the reader sees both numbers instead of a guess."""
+    if not green.repo_id or not green.signature:
+        return None
+    runner = green.signature.split()[0]
+    totals = [r.tests_passed + (r.tests_failed or 0) for r in store.repo_rows(green.repo_id)
+              if r.kind == "test" and r.tests_passed is not None and r.signature
+              and r.signature.split()[0] == runner]
+    return max(totals, default=None)
+
+
 def _verdict_line(r: Receipt) -> str:
     g = r.green or {}
     ran = f"`{g.get('command')}`"
     if g.get("total") is not None:
         ran += f" passed {g.get('passed')}/{g.get('total')}"
+        if g.get("largest") and int(g["largest"]) > int(g["total"]):
+            ran += f" (the largest run recorded in this repo ran {g['largest']})"
     else:
         ran += " passed"
     ran += f" at {_clock(float(g.get('at') or 0))}" if g else ""
