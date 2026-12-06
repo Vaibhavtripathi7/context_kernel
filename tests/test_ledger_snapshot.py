@@ -95,10 +95,10 @@ def test_same_tree_reuses_commit(git_repo: Path, tmp_path: Path) -> None:
     shadow = shadow_for(git_repo, tmp_path)
     first, second = shadow.snapshot("s1"), shadow.snapshot("s1")
     assert first.tree == second.tree
-    assert shadow.chain_length("s1") == 1
+    assert len(shadow.chain_trees("s1")) == 1
     (git_repo / "x").write_text("x")
     shadow.snapshot("s1")
-    assert shadow.chain_length("s1") == 2
+    assert len(shadow.chain_trees("s1")) == 2
 
 
 def test_size_guard_untracked(git_repo: Path, tmp_path: Path) -> None:
@@ -205,14 +205,14 @@ def test_split_index_not_copied(git_repo: Path, tmp_path: Path) -> None:
     assert {"app.py", "new.py"} <= set(files)
 
 
-def test_diff_and_missing_blobs(git_repo: Path, tmp_path: Path) -> None:
+def test_diff_and_blob_lookup(git_repo: Path, tmp_path: Path) -> None:
     shadow = shadow_for(git_repo, tmp_path)
     a = shadow.snapshot("s1").tree or ""
     (git_repo / "app.py").write_text("v2\n")
     (git_repo / "b.txt").write_text("b\n")
     b = shadow.snapshot("s1").tree or ""
     assert {(c.status, c.path) for c in shadow.diff(a, b)} == {("M", "app.py"), ("A", "b.txt")}
-    assert shadow.missing_blobs(b) == []
+    assert shadow.missing_objects([blob_id(b"b\n")]) == set()
     assert shadow.blob_of(b, "b.txt") == blob_id(b"b\n")
     assert shadow.blob_of(b, "nope") is None
 
@@ -308,7 +308,7 @@ def test_snapshot_clears_stale_locks(git_repo: Path, tmp_path: Path) -> None:
     (git_repo / "new.txt").write_text("n\n")
     res = shadow.snapshot("s1")
     assert res.tree, res.note
-    assert shadow.chain_length("s1") == 2
+    assert len(shadow.chain_trees("s1")) == 2
 
 
 def test_snapshot_error_keeps_git_message(git_repo: Path, tmp_path: Path,

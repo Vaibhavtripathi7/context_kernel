@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import base64
 import json
+import re
 import sqlite3
 from pathlib import Path
 
@@ -11,7 +13,6 @@ from context_kernel.ledger.gitutil import RepoInfo, repo_info
 from context_kernel.ledger.receipt import (
     Receipt,
     build_receipt,
-    decode_block,
     load_suites,
     render_json,
     render_markdown,
@@ -52,6 +53,12 @@ class Env:
         info = self.info()
         return build_receipt(self.store, Shadow(self.tmp / "data", info), info,
                              **kw)  # type: ignore[arg-type]
+
+
+def decode_block(markdown: str) -> object:
+    """The receipt's machine-readable block, as a bot reading the PR would."""
+    match = re.search(r"<!-- ack-receipt:v1 ([A-Za-z0-9+/=]+) -->", markdown)
+    return json.loads(base64.b64decode(match.group(1))) if match else None
 
 
 def commit(repo: Path, message: str = "work") -> None:

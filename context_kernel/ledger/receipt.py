@@ -12,7 +12,6 @@ import ast
 import base64
 import json
 import os
-import re
 import sys
 import time
 from dataclasses import asdict, dataclass, field
@@ -29,7 +28,6 @@ from .store import CommandRow, LedgerStore, covered, skipped_paths
 Verdict = Literal["tested_as_committed", "changed_after_pass", "mixed", "no_pass", "unknown"]
 
 MARKER = "ack-receipt:v1"
-_BLOCK = re.compile(r"<!-- " + re.escape(MARKER) + r" ([A-Za-z0-9+/=]+) -->")
 NORMALISE_LIMIT = 500
 _USER_ENV_DROP = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY",
                   "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_COMMON_DIR")
@@ -210,7 +208,7 @@ def build_receipt(
             else green.tests_passed + (green.tests_failed or 0),
             "at": green.started_at,
             "tree": green.pre_tree,
-            "largest": _largest_run(store, green),
+            "largest": _largest_run(rows, green),
         }
         receipt.untracked_at_test = sorted(p for p in green_entries if p not in head_entries)
         if changed:
@@ -240,14 +238,14 @@ def _plural(n: int, word: str) -> str:
     return f"{n} {word}" + ("" if n == 1 else "s")
 
 
-def _largest_run(store: LedgerStore, green: CommandRow) -> int | None:
+def _largest_run(rows: list[CommandRow], green: CommandRow) -> int | None:
     """The most tests any run with the same test runner reported in this repo.
     A passing run far below it ran part of the suite, whatever its arguments
     looked like; the reader sees both numbers instead of a guess."""
-    if not green.repo_id or not green.signature:
+    if not green.signature:
         return None
     runner = green.signature.split()[0]
-    totals = [r.tests_passed + (r.tests_failed or 0) for r in store.repo_rows(green.repo_id)
+    totals = [r.tests_passed + (r.tests_failed or 0) for r in rows
               if r.kind == "test" and r.tests_passed is not None and r.signature
               and r.signature.split()[0] == runner]
     return max(totals, default=None)
@@ -309,14 +307,3 @@ def render_markdown(r: Receipt) -> str:
                                         separators=(",", ":")).encode()).decode()
     lines += ["", f"<!-- {MARKER} {block} -->"]
     return "\n".join(lines) + "\n"
-
-
-def decode_block(markdown: str) -> dict[str, Any] | None:
-    match = _BLOCK.search(markdown)
-    if match is None:
-        return None
-    try:
-        data = json.loads(base64.b64decode(match.group(1)))
-    except ValueError:
-        return None
-    return data if isinstance(data, dict) else None

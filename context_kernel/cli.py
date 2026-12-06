@@ -21,9 +21,9 @@ from .core.orchestrator import Orchestrator, OrchestratorConfig, OrchestratorSta
 from .ledger.capture import CommandCapture, find_root
 from .ledger.commands import extract_command
 from .ledger.gc import collect
-from .ledger.gitutil import GitError, git, repo_id, repo_info
+from .ledger.gitutil import GitError, first_line, git, repo_id, repo_info
 from .ledger.logview import render_log
-from .ledger.receipt import build_receipt, load_suites, render_json, render_markdown
+from .ledger.receipt import MARKER, build_receipt, load_suites, render_json, render_markdown
 from .ledger.restore import RestoreRefused, find_target, render_note, restore, undo_last
 from .ledger.session import WORKTREE_AGENT
 from .ledger.snapshot import Shadow
@@ -418,7 +418,7 @@ def cmd_restore(command_id: int | None, last_green: bool, undo: bool, dry_run: b
         except RestoreRefused as exc:
             refuse(str(exc))
         except (GitError, OSError) as exc:
-            refuse(f"restore did not run: {(str(exc).strip().splitlines() or ['error'])[0]}")
+            refuse(f"restore did not run: {first_line(exc)}")
         done_to = result.target
         since = [r for r in store.repo_rows(repo_id(repo.root),
                                             done_to.started_at if done_to else None)
@@ -490,7 +490,7 @@ def _post_receipt(pr: str, body: str) -> str:
     comments = json.loads(_gh(["api", f"repos/{{owner}}/{{repo}}/issues/{pr}/comments",
                                "--paginate"]) or "[]")
     for comment in comments if isinstance(comments, list) else []:
-        if "<!-- ack-receipt:v1" in str(comment.get("body", "")):
+        if f"<!-- {MARKER}" in str(comment.get("body", "")):
             _gh(["api", "-X", "PATCH", f"repos/{{owner}}/{{repo}}/issues/comments/"
                  f"{comment['id']}", "-F", "body=@-"], body)
             return f"updated the receipt comment on PR #{pr}"
@@ -537,7 +537,7 @@ def cmd_receipt(as_json: bool, base: str | None, head: str, session: str | None,
                 base=base if base else (None if session or since else _default_base(repo.root)),
                 head=head, session=session, since=since_ts, suites=load_suites(repo.root))
         except GitError as exc:
-            refuse(str(exc).strip().splitlines()[0] if str(exc).strip() else "git failed")
+            refuse(first_line(exc))
     if verify:
         if not receipt.chain:
             click.echo("no recorded commands in scope")

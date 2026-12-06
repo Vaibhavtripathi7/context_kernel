@@ -20,6 +20,11 @@ class GitError(Exception):
     """git exited non-zero, or could not start."""
 
 
+def first_line(exc: BaseException) -> str:
+    """The first line of an error's message, or its type when it has none."""
+    return (str(exc).strip().splitlines() or [type(exc).__name__])[0]
+
+
 class GitTimeout(GitError):  # noqa: N818
     """git ran past its timeout and was killed."""
 

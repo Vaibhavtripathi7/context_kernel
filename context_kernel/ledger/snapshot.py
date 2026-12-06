@@ -22,7 +22,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
-from .gitutil import GitError, GitTimeout, RepoInfo, git, repo_id
+from .gitutil import GitError, GitTimeout, RepoInfo, first_line, git, repo_id
 
 SIZE_LIMIT     = 8 * 1024 * 1024
 DIR_LIMIT      = 5_000
@@ -173,8 +173,7 @@ class Shadow:
             # path git cannot place: start this session over from a fresh
             # seed once, rather than failing every later snapshot.
             if not self._reset_session(session_id):
-                first = (str(exc).strip().splitlines() or [type(exc).__name__])[0]
-                return SnapResult(None, f"error: {first}"[:200], ())
+                return SnapResult(None, f"error: {first_line(exc)}"[:200], ())
         try:
             with self._index(session_id, deadline) as index:
                 skipped, tree = self._hash_worktree(index, deadline)
@@ -183,8 +182,7 @@ class Shadow:
         except GitTimeout:
             return SnapResult(None, "timeout", ())
         except Exception as exc:  # noqa: BLE001
-            first = (str(exc).strip().splitlines() or [type(exc).__name__])[0]
-            return SnapResult(None, f"error: {first}"[:200], ())
+            return SnapResult(None, f"error: {first_line(exc)}"[:200], ())
 
     def _clear_stale_locks(self, session_id: str) -> None:
         """Remove this session's locks left by a killed run (older than a
@@ -359,11 +357,7 @@ class Shadow:
     # ── reading ─────────────────────────────────────────────────────────────
     def chain_trees(self, session_id: str) -> list[str]:
         ref = f"refs/sessions/{_safe_name(session_id)}"
-        out = self._git(["log", "--format=%T", ref], check=False).decode().split()
-        return out
-
-    def chain_length(self, session_id: str) -> int:
-        return len(self.chain_trees(session_id))
+        return self._git(["log", "--format=%T", ref], check=False).decode().split()
 
     def diff(self, a: str, b: str) -> list[Change]:
         out = self._git(["diff-tree", "-r", "-z", "--name-status", "--no-renames", a, b])
@@ -404,24 +398,6 @@ class Shadow:
                       input=b"\0".join(os.fsencode(e.path) for e in entries))
         finally:
             index.unlink(missing_ok=True)
-
-    def missing_blobs(self, tree: str) -> list[str]:
-        out = self._git(["ls-tree", "-r", "-z", tree])
-        entries: list[tuple[str, str]] = []
-        for raw in out.split(b"\0"):
-            if not raw:
-                continue
-            meta, path = raw.split(b"\t", 1)
-            _, kind, oid = meta.decode().split()
-            if kind == "blob":
-                entries.append((oid, os.fsdecode(path)))
-        if not entries:
-            return []
-        answer = self._git(["cat-file", "--batch-check=%(objectname)"],
-                           input="".join(oid + "\n" for oid, _ in entries).encode())
-        lines = answer.decode().splitlines()
-        return [path for (oid, path), line in zip(entries, lines, strict=False)
-                if line.endswith(" missing")]
 
     def checkout(self, tree: str, paths: list[str]) -> None:
         """Write these paths from tree into the worktree, modes and links included."""

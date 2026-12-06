@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from ..text import short_command
-from .gitutil import GitError, RepoInfo, git
+from .gitutil import GitError, RepoInfo, first_line, git
 from .snapshot import Shadow
 from .store import CommandRow, LedgerStore, covered, skipped_paths
 
@@ -230,10 +230,9 @@ def restore(
             store.finish(row_id, exit_code=1, status="done", outcome=None, tests_passed=None,
                          tests_failed=None, outcome_source=None, post_tree=None,
                          files_changed=None, note="failed")
-            first = (str(exc).strip().splitlines() or [type(exc).__name__])[0]
             state = ("the files are back as they were" if back
                      else "some files may be half restored; run ack restore --undo")
-            raise RestoreRefused(f"restore failed partway ({first}); {state} "
+            raise RestoreRefused(f"restore failed partway ({first_line(exc)}); {state} "
                                  f"(undo point kept: ack restore --undo)") from None
         # Record the files as they are now, not the target: a partial restore
         # (--only) leaves other files as they were, and undo must too.

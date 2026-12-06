@@ -126,8 +126,8 @@ class LedgerStore:
             "SELECT DISTINCT session_id FROM commands WHERE repo_id = ?", (repo_id,))]
 
     def mark_expired(self, session_id: str, repo_id: str) -> int:
-        """Note that gc removed this session's snapshots. The note is not part
-        of the row hash, so the chain still verifies."""
+        """Mark this session's rows as expired after gc removed their snapshots.
+        The mark is not part of the row hash, so the chain still verifies."""
         with self.storage.transaction() as db:
             return db.execute(
                 "UPDATE commands SET snapshot_note = 'expired' WHERE session_id = ? "
