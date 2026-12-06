@@ -345,6 +345,8 @@ def test_cli_restore_last_green_end_to_end(git_repo: Path, tmp_path: Path) -> No
     assert "1 passed" in outs[0].stdout and "1 failed" in outs[2].stdout
     assert "ack: restored 1 file to" in outs[3].stdout, outs[3].stdout + outs[3].stderr
     assert "reverted  app.py" in outs[3].stdout
+    # The undo line is runnable as printed: same ack, same database.
+    assert f"restore --undo --db {db}" in outs[3].stdout
     assert (git_repo / "app.py").read_text() == "def total(xs):\n    return sum(xs)\n"
     log = run_ack(["log", "--db", db], git_repo).stdout
     assert "ack restore --last-green" in log

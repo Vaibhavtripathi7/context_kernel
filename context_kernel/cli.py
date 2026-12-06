@@ -413,6 +413,10 @@ def cmd_restore(command_id: int | None, last_green: bool, undo: bool, dry_run: b
         click.echo(render_note(
             result, rows_since=since, head_then=done_to.head_at_start if done_to else None,
             head_now=repo.head, other_sessions=others, dry_run=dry_run,
+            # The same ack and database that ran this restore: a bare `ack`
+            # may be another program on this PATH.
+            undo_cmd=executor.recall_hint(Path(sys.argv[0]), db_path, explicit_db=db is not None)
+            .replace(" recall", " restore --undo", 1),
         ))
 
 

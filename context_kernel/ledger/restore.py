@@ -298,6 +298,7 @@ def render_note(
     head_now: str | None,
     other_sessions: list[str],
     dry_run: bool = False,
+    undo_cmd: str = "ack restore --undo",
 ) -> str:
     """The plain facts an agent needs after a restore. No advice."""
     count = len(result.reverted) + len(result.added) + len(result.deleted)
@@ -342,5 +343,5 @@ def render_note(
     if other_sessions:
         lines.append("Other sessions ran commands here since then: "
                      + ", ".join(s[:8] for s in other_sessions) + ".")
-    lines.append("Undo: ack restore --undo")
+    lines.append(f"Undo: {undo_cmd}")
     return "\n".join(lines)
