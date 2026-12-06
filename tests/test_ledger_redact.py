@@ -45,3 +45,16 @@ def test_keeps_ordinary_commands(text: str) -> None:
 def test_export_rewrites_home() -> None:
     home = Path("/home/someone")
     assert redact_export("cat /home/someone/proj/a.py", home) == "cat ~/proj/a.py"
+
+
+@pytest.mark.parametrize(("text", "secret"), [
+    ("STRIPE_KEY=sk_live_abcdef1234567890 ./deploy", "abcdef1234567890"),
+    ("SIGNING_KEY=abc123xyz make release", "abc123xyz"),
+    ("curl -u admin:hunter2 https://x.example", "hunter2"),
+    ("curl --user admin:hunter2 https://x.example", "hunter2"),
+    ("curl -H 'X-Auth-Token: tok987654' https://x.example", "tok987654"),
+    ("curl -H 'X-Api-Key: key987654' https://x.example", "key987654"),
+    ("stripe charge --key rk_live_abcdef1234567890", "abcdef1234567890"),
+])
+def test_review_redaction_corpus(text: str, secret: str) -> None:
+    assert secret not in redact_secrets(text)
