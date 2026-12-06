@@ -396,7 +396,7 @@ def cmd_restore(command_id: int | None, last_green: bool, undo: bool, dry_run: b
             else:
                 target = find_target(store, session_id=session, repo_id=repo_id(repo.root),
                                      last_green=last_green, command_id=command_id,
-                                     any_session=any_session)
+                                     any_session=any_session, branch=repo.branch)
                 label = "ack restore " + ("--last-green" if last_green else f"#{command_id}")
                 result = restore(store=store, shadow=shadow, repo=repo, session_id=session,
                                  target_tree=target.pre_tree or "", target=target,

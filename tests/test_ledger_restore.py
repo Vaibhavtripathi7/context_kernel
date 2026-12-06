@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from context_kernel.ledger.gitutil import RepoInfo, repo_info
+from context_kernel.ledger.gitutil import RepoInfo, repo_id, repo_info
 from context_kernel.ledger.restore import (
     RestoreRefused,
     RestoreResult,
@@ -439,3 +439,17 @@ def test_undo_works_when_restore_is_disabled(git_repo: Path, tmp_path: Path, sto
         do_restore(store, git_repo, shadow, green)
     undo_last(store, shadow, info(git_repo), "s")
     assert (git_repo / "app.py").read_text() == "newer work\n"
+
+
+def test_last_green_fallback_prefers_current_branch(git_repo: Path, tmp_path: Path,
+                                                    store: LedgerStore) -> None:
+    shadow = shadow_of(git_repo, tmp_path)
+    for sid in ("a", "b"):
+        store.storage.ensure_session(sid, "claude")
+    on_main = record(store, git_repo, shadow, session="a")
+    sh(["git", "switch", "-q", "-c", "other"], git_repo)
+    record(store, git_repo, shadow, session="b")
+    sh(["git", "switch", "-q", "-"], git_repo)
+    found = find_target(store, session_id="c", repo_id=repo_id(git_repo), last_green=True,
+                        command_id=None, any_session=False, branch=info(git_repo).branch)
+    assert found.id == on_main.id

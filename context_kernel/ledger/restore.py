@@ -68,6 +68,7 @@ def find_target(
     last_green: bool,
     command_id: int | None,
     any_session: bool,
+    branch: str | None = None,
 ) -> CommandRow:
     if command_id is not None:
         row = store.get(command_id)
@@ -81,8 +82,12 @@ def find_target(
         return row
     if not last_green:
         raise RestoreRefused("say what to restore: a command id, --last-green or --undo")
-    scopes = [store.repo_rows(repo_id)] if any_session else [
-        store.session_rows(session_id, repo_id), store.repo_rows(repo_id)]
+    repo_rows = store.repo_rows(repo_id)
+    # Across sessions, a run on the branch you are on first: one from another
+    # branch is refused by the branch check unless --force.
+    same_branch = [r for r in repo_rows if branch and r.branch_at_start == branch]
+    scopes = [same_branch, repo_rows] if any_session else [
+        store.session_rows(session_id, repo_id), same_branch, repo_rows]
     for rows in scopes:
         found = _pick_green(rows)
         if found is not None:
