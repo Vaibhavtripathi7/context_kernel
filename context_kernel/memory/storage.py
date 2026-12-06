@@ -11,7 +11,7 @@ import threading
 import time
 import uuid
 from collections.abc import Generator, Sequence
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -30,6 +30,7 @@ class LogEntry:
     token_estimate: int = 0
     was_pruned: bool = False
     id: int | None = None
+    command_id: int | None = None
 
 
 @dataclass(slots=True)
@@ -53,6 +54,10 @@ class StorageEngine:
         self._db_path = db_path
         self._conn: sqlite3.Connection | None = None
         self._write_lock = threading.Lock()
+
+    @property
+    def db_path(self) -> Path:
+        return self._db_path
 
     def open(self) -> None:
         self._db_path.parent.mkdir(parents=True, exist_ok=True)
@@ -80,6 +85,14 @@ class StorageEngine:
 
     def __exit__(self, *_: object) -> None:
         self.close()
+
+    @property
+    def conn(self) -> sqlite3.Connection:
+        return self._db
+
+    def transaction(self) -> AbstractContextManager[sqlite3.Connection]:
+        """BEGIN IMMEDIATE ... COMMIT under the write lock, rolled back on error."""
+        return self._transaction()
 
     @property
     def _db(self) -> sqlite3.Connection:
@@ -181,6 +194,11 @@ class StorageEngine:
                 END
             """)
 
+            version = db.execute("PRAGMA user_version").fetchone()[0]
+            if version < 1:
+                _migrate_to_ledger(db)
+                db.execute("PRAGMA user_version = 1")
+
     def create_session(self, agent_command: str) -> SessionRecord:
         rec = SessionRecord(agent_command=agent_command)
         with self._transaction() as db:
@@ -235,8 +253,8 @@ class StorageEngine:
                 """
                 INSERT INTO log_entries
                     (session_id, timestamp, entry_type, raw_content,
-                     compressed_summary, token_estimate, was_pruned)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                     compressed_summary, token_estimate, was_pruned, command_id)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     entry.session_id,
@@ -246,6 +264,7 @@ class StorageEngine:
                     entry.compressed_summary,
                     entry.token_estimate,
                     int(entry.was_pruned),
+                    entry.command_id,
                 ),
             )
             return cur.lastrowid  # type: ignore[return-value]
@@ -256,8 +275,8 @@ class StorageEngine:
                 """
                 INSERT INTO log_entries
                     (session_id, timestamp, entry_type, raw_content,
-                     compressed_summary, token_estimate, was_pruned)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                     compressed_summary, token_estimate, was_pruned, command_id)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 [
                     (
@@ -268,6 +287,7 @@ class StorageEngine:
                         e.compressed_summary,
                         e.token_estimate,
                         int(e.was_pruned),
+                        e.command_id,
                     )
                     for e in entries
                 ],
@@ -349,3 +369,46 @@ class StorageEngine:
             "raw_tokens":     int(row["raw_tokens"]     or 0),
             "tokens_saved":   int(row["tokens_saved"]   or 0),
         }
+
+
+def _migrate_to_ledger(db: sqlite3.Connection) -> None:
+    """Version 1: the commands ledger. Additive only, so an older ack build
+    sharing this database keeps working."""
+    cols = {row[1] for row in db.execute("PRAGMA table_info(log_entries)")}
+    if "command_id" not in cols:
+        db.execute("ALTER TABLE log_entries ADD COLUMN command_id INTEGER")
+    db.execute("""
+        CREATE TABLE IF NOT EXISTS commands (
+            id              INTEGER PRIMARY KEY AUTOINCREMENT,
+            session_id      TEXT    NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE,
+            seq             INTEGER NOT NULL,
+            started_at      REAL    NOT NULL,
+            ended_at        REAL,
+            cwd             TEXT    NOT NULL,
+            repo_root       TEXT,
+            repo_id         TEXT,
+            head_at_start   TEXT,
+            branch_at_start TEXT,
+            command_text    TEXT    NOT NULL,
+            kind            TEXT    NOT NULL,
+            signature       TEXT,
+            status          TEXT    NOT NULL,
+            exit_code       INTEGER,
+            outcome         TEXT,
+            tests_passed    INTEGER,
+            tests_failed    INTEGER,
+            outcome_source  TEXT,
+            pre_tree        TEXT,
+            post_tree       TEXT,
+            snapshot_note   TEXT,
+            files_changed   INTEGER,
+            ack_pid         INTEGER,
+            ack_pid_start   INTEGER,
+            chain_pos       INTEGER,
+            prev_hash       TEXT,
+            row_hash        TEXT
+        )
+    """)
+    db.execute("CREATE INDEX IF NOT EXISTS idx_cmd_session ON commands(session_id, seq)")
+    db.execute("CREATE INDEX IF NOT EXISTS idx_cmd_repo ON commands(repo_id, started_at)")
+    db.execute("CREATE INDEX IF NOT EXISTS idx_cmd_tree ON commands(repo_id, pre_tree)")

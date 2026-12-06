@@ -5,17 +5,16 @@ import contextlib
 import os
 import shlex
 import signal
-import sqlite3
 import stat
 import subprocess
-import sys
 import time
 from pathlib import Path
 
 import pytest
 
+from tests.conftest import ACK, claude_script, rows, run_ack
+
 PROJECT_ROOT = Path(__file__).parent.parent
-ACK = [sys.executable, "-c", "from context_kernel.cli import main; main()"]
 TRACEBACK = (
     "import sys\n"
     "print('Traceback (most recent call last):')\n"
@@ -28,27 +27,6 @@ TRACEBACK = (
 )
 
 pytestmark = pytest.mark.integration
-
-
-def claude_script(cmd: str, tmp: Path) -> str:
-    """A script shaped like the one Claude Code hands its shell prefix."""
-    return (
-        f"source {tmp}/snapshot-bash-1.sh 2>/dev/null || true && "
-        f"eval {shlex.quote(cmd)} < /dev/null && pwd -P >| {tmp}/cwd"
-    )
-
-
-def run_ack(args: list[str], tmp: Path, **kw: object) -> subprocess.CompletedProcess[str]:
-    env = {**os.environ, "CLAUDE_CODE_SESSION_ID": "sess-1", **kw.pop("env", {})}  # type: ignore[dict-item]
-    return subprocess.run(
-        [*ACK, *args], capture_output=True, text=True, cwd=tmp, env=env, timeout=60, **kw
-    )  # type: ignore[call-overload]
-
-
-def rows(db: Path) -> list[sqlite3.Row]:
-    con = sqlite3.connect(db)
-    con.row_factory = sqlite3.Row
-    return con.execute("SELECT * FROM log_entries ORDER BY id").fetchall()
 
 
 @pytest.fixture

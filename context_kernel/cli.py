@@ -1,11 +1,15 @@
 """Command-line entrypoint."""
 from __future__ import annotations
 
+import contextlib
+import json
 import os
-import re
+import shlex
+import subprocess
 import sys
 import time
 from collections.abc import Callable
+from datetime import datetime
 from pathlib import Path
 from typing import NoReturn
 
@@ -14,24 +18,21 @@ import click
 from . import claude_hook
 from .core import executor
 from .core.orchestrator import Orchestrator, OrchestratorConfig, OrchestratorStats
+from .ledger.capture import CommandCapture, find_root
+from .ledger.commands import extract_command
+from .ledger.gc import collect
+from .ledger.gitutil import GitError, first_line, git, repo_id, repo_info
+from .ledger.logview import render_log
+from .ledger.receipt import MARKER, build_receipt, load_suites, render_json, render_markdown
+from .ledger.restore import RestoreRefused, find_target, render_note, restore, undo_last
+from .ledger.session import WORKTREE_AGENT
+from .ledger.snapshot import Shadow
+from .ledger.store import LedgerStore
 from .memory.storage import _DEFAULT_DB, StorageEngine
 from .pruners.shell_pruner import ShellPruner
+from .text import sanitize as _sanitize
 
 _USD_PER_MILLION_INPUT_TOKENS = 3.0
-
-_ANSI_OSC   = re.compile(r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)")
-_ANSI_CSI   = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
-_ANSI_OTHER = re.compile(r"\x1b[@-Z\\-_]")
-_CTRL_CHARS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
-
-
-def _sanitize(text: str) -> str:
-    """Strip escape sequences and control chars from stored output before echo."""
-    text = _ANSI_OSC.sub("", text)
-    text = _ANSI_CSI.sub("", text)
-    text = _ANSI_OTHER.sub("", text)
-    return _CTRL_CHARS.sub("", text)
-
 
 def _print_session_summary(
     storage: StorageEngine,
@@ -70,7 +71,7 @@ def _print_session_summary(
 @click.group()
 @click.version_option(version="0.1.0", prog_name="ack")
 def main() -> None:
-    """ACK — context-pruning proxy for terminal AI agents."""
+    """ACK: prunes what coding agents read and records what they run."""
 
 
 @main.command(name="run")
@@ -78,7 +79,7 @@ def main() -> None:
 @click.option(
     "--db",
     default=None,
-    type=click.Path(path_type=Path),
+    type=click.Path(path_type=Path, resolve_path=True),
     help="Path to the ACK SQLite database.",
 )
 @click.option(
@@ -165,7 +166,7 @@ def _exec_or_die(path: str, argv: list[str]) -> NoReturn:
 )
 @click.option("--session", "session_id", default=None, metavar="ID",
               help="Archive under this session id.")
-@click.option("--db", default=None, type=click.Path(path_type=Path),
+@click.option("--db", default=None, type=click.Path(path_type=Path, resolve_path=True),
               help="Path to the ACK SQLite database.")
 def cmd_exec(
     command:       tuple[str, ...],
@@ -186,20 +187,30 @@ def cmd_exec(
         argv  = [shell, "-c", script]
         if executor.invokes_ack_reader(script):
             _exec_or_die(shell, argv)  # ACK's own readers are never pruned again
-        session_id = session_id or os.environ.get("CLAUDE_CODE_SESSION_ID")
         agent = "claude"
+        command_text = extract_command(script) or script
     else:
         argv  = list(command)
-        agent = " ".join(argv)
+        agent = WORKTREE_AGENT
+        command_text = shlex.join(argv)
 
     try:
         db_path, fallback = (db, False) if db else executor.writable_archive(_DEFAULT_DB)
         storage = StorageEngine(db_path=db_path)
         storage.open()
-        if session_id:
-            storage.ensure_session(session_id, agent)
+        capture = CommandCapture.start(
+            storage=storage, explicit_session=session_id, env=os.environ, cwd=Path.cwd(),
+            command_text=command_text, data_dir=db_path.parent, agent=agent,
+        )
+        if capture is not None:
+            session_id = capture.session_id
         else:
-            session_id = storage.create_session(agent).session_id
+            session_id = session_id or (
+                os.environ.get("CLAUDE_CODE_SESSION_ID") if claude_script else None)
+            if session_id:
+                storage.ensure_session(session_id, agent)
+            else:
+                session_id = storage.create_session(agent).session_id
         hint = executor.recall_hint(
             Path(sys.argv[0]), db_path, explicit_db=fallback or db is not None
         )
@@ -214,6 +225,9 @@ def cmd_exec(
                 archive_unpruned_max_bytes=_EXEC_ARCHIVE_UNPRUNED_MAX,
             ),
         )
+        orch.command_id = capture.row_id if capture else None
+        if capture is not None:
+            capture.restore_cmd = hint.replace(" recall", " restore --last-green", 1)
     except Exception:  # noqa: BLE001
         # ACK must never be the reason a command fails: run it unmodified.
         try:
@@ -222,7 +236,8 @@ def cmd_exec(
             click.echo(f"ack: cannot run {argv[0]}: {exc.strerror}", err=True)
             sys.exit(127)
 
-    code = executor.run_piped(argv, orch, sys.stdout.fileno())
+    code = executor.run_piped(argv, orch, sys.stdout.fileno(),
+                              on_exit=capture.finish if capture else None)
     try:
         storage.close()
     except Exception:  # noqa: BLE001
@@ -266,6 +281,292 @@ def cmd_hook_uninstall(user_scope: bool) -> None:
     click.echo(f"Removed from {target}." if target else "ACK was not installed there.")
 
 
+def _ledger_scope(store: LedgerStore, storage: StorageEngine) -> str | None:
+    """The session `ack log` and `ack restore` act on by default: Claude's or
+    ACK_SESSION when set and known, else the newest session in this repo."""
+    for name in (os.environ.get("CLAUDE_CODE_SESSION_ID"), os.environ.get("ACK_SESSION")):
+        if name and storage.get_session(name) is not None:
+            return name
+    root = find_root(Path.cwd())
+    if root is not None:
+        latest = store.recent_session(repo_id(root), 0.0)
+        if latest:
+            return latest
+    row = storage.conn.execute(
+        "SELECT session_id FROM commands ORDER BY started_at DESC LIMIT 1").fetchone()
+    return row[0] if row else None
+
+
+def _first_handles(storage: StorageEngine, ids: list[int]) -> dict[int, int]:
+    if not ids:
+        return {}
+    marks = ",".join("?" * len(ids))
+    return {
+        r[0]: r[1] for r in storage.conn.execute(
+            f"SELECT command_id, MIN(id) FROM log_entries WHERE was_pruned = 1 "  # noqa: S608
+            f"AND command_id IN ({marks}) GROUP BY command_id", ids)
+    }
+
+
+@main.command(name="log")
+@click.option("--session", "session_id", default=None, metavar="ID",
+              help="Show this session (default: the current one).")
+@click.option("--all", "all_sessions", is_flag=True,
+              help="Every session that ran commands in this repo.")
+@click.option("--failed", is_flag=True, help="Only failed tests and non-zero exits.")
+@click.option("--json", "as_json", is_flag=True, help="Print the rows as JSON.")
+@click.option("--db", default=None, type=click.Path(path_type=Path, resolve_path=True),
+              help="Path to the ACK SQLite database.")
+def cmd_log(session_id: str | None, all_sessions: bool, failed: bool, as_json: bool,
+            db: Path | None) -> None:
+    """Show what the agent ran: one line per command, with its real outcome."""
+    storage = StorageEngine(db_path=_ledger_db(db))
+    with storage:
+        store = LedgerStore(storage)
+        root = find_root(Path.cwd())
+        if all_sessions and root is not None:
+            rows = store.repo_rows(repo_id(root))
+            header = f"all sessions · {root.name}"
+        else:
+            scope = session_id or _ledger_scope(store, storage)
+            rows = store.session_rows(scope) if scope else []
+            header = f"session {scope}" if scope else ""
+        if failed:
+            rows = [r for r in rows if r.outcome == "fail" or (r.exit_code or 0) != 0]
+        if as_json:
+            click.echo(json.dumps([r.as_dict() for r in rows], indent=2))
+            return
+        if not rows:
+            click.echo("No commands recorded.", err=True)
+            sys.exit(1)
+        sessions = {r.session_id for r in rows}
+        started = time.strftime("%H:%M", time.localtime(rows[0].started_at))
+        repo_name = Path(rows[0].repo_root).name if rows[0].repo_root else "no repo"
+        if not all_sessions:
+            header = f"{header} · {repo_name} · started {started} · {len(rows)} commands"
+        elif len(sessions) > 1:
+            header += f" · {len(sessions)} sessions"
+        click.echo(render_log(rows, header=header,
+                              handles=_first_handles(storage, [r.id for r in rows]),
+                              expired={r.id for r in rows if r.snapshot_note == "expired"}))
+
+
+def _ledger_db(db: Path | None) -> Path:
+    """The database `ack exec` writes to: the default, or inside Claude's
+    sandbox the TMPDIR fallback."""
+    return db if db else executor.writable_archive(_DEFAULT_DB)[0]
+
+
+@main.command(name="restore")
+@click.argument("command_id", required=False, type=int)
+@click.option("--last-green", is_flag=True, help="Before the newest passing test run.")
+@click.option("--undo", is_flag=True, help="Undo the last restore.")
+@click.option("--dry-run", is_flag=True, help="Show what would change; change nothing.")
+@click.option("--force", is_flag=True, help="Restore across a branch switch.")
+@click.option("--any-session", is_flag=True, help="Look in every session in this repo.")
+@click.option("--only", "only", multiple=True, metavar="PATH",
+              help="Restore only this file or folder (repeatable).")
+@click.option("--db", default=None, type=click.Path(path_type=Path, resolve_path=True),
+              help="Path to the ACK SQLite database.")
+def cmd_restore(command_id: int | None, last_green: bool, undo: bool, dry_run: bool,
+                force: bool, any_session: bool, only: tuple[str, ...],
+                db: Path | None) -> None:
+    """Put the files back as they were before COMMAND_ID, or the last green run.
+
+    Every restore saves the current files first, so `ack restore --undo` brings
+    them back.
+    """
+    def refuse(message: str) -> NoReturn:
+        click.echo(f"ack: {message}", err=True)
+        sys.exit(1)
+
+    if (command_id is not None) + last_green + undo != 1:
+        refuse("give exactly one of COMMAND_ID, --last-green or --undo")
+    if only and undo:
+        refuse("--undo puts back exactly what the last restore changed; it takes no --only")
+    repo = repo_info(Path.cwd())
+    if repo is None:
+        refuse("not inside a git repository, so there are no snapshots here")
+    paths: list[str] | None = None
+    if only:
+        paths = []
+        for raw in only:
+            full = (Path.cwd() / raw).resolve()
+            try:
+                paths.append(full.relative_to(repo.root.resolve()).as_posix())
+            except ValueError:
+                refuse(f"{raw} is outside this repository")
+    db_path = _ledger_db(db)
+    storage = StorageEngine(db_path=db_path)
+    with storage:
+        store = LedgerStore(storage)
+        session = _ledger_scope(store, storage)
+        if session is None:
+            refuse("no recorded commands yet, so there is nothing to restore")
+        shadow = Shadow(db_path.parent, repo)
+        try:
+            if undo:
+                result = undo_last(store, shadow, repo, session, dry_run=dry_run)
+            else:
+                target = find_target(store, session_id=session, repo_id=repo_id(repo.root),
+                                     last_green=last_green, command_id=command_id,
+                                     any_session=any_session, branch=repo.branch)
+                label = "ack restore " + ("--last-green" if last_green else f"#{command_id}")
+                result = restore(store=store, shadow=shadow, repo=repo, session_id=session,
+                                 target_tree=target.pre_tree or "", target=target,
+                                 dry_run=dry_run, force=force, label=label, only=paths)
+        except RestoreRefused as exc:
+            refuse(str(exc))
+        except (GitError, OSError) as exc:
+            refuse(f"restore did not run: {first_line(exc)}")
+        done_to = result.target
+        since = [r for r in store.repo_rows(repo_id(repo.root),
+                                            done_to.started_at if done_to else None)
+                 if r.id != result.row_id and done_to is not None and r.id != done_to.id]
+        others = sorted({r.session_id for r in since if r.session_id != session})
+        click.echo(render_note(
+            result, rows_since=since, head_then=done_to.head_at_start if done_to else None,
+            head_now=repo.head, other_sessions=others, dry_run=dry_run,
+            # The same ack and database that ran this restore: a bare `ack`
+            # may be another program on this PATH.
+            undo_cmd=executor.recall_hint(Path(sys.argv[0]), db_path, explicit_db=db is not None)
+            .replace(" recall", " restore --undo", 1),
+        ))
+
+
+@main.command(name="gc")
+@click.option("--quiet", is_flag=True, help="Print nothing.")
+@click.option("--keep-days", default=14, show_default=True, help="Keep snapshots this long.")
+@click.option("--db", default=None, type=click.Path(path_type=Path, resolve_path=True),
+              help="Path to the ACK SQLite database.")
+def cmd_gc(quiet: bool, keep_days: int, db: Path | None) -> None:
+    """Delete snapshots older than --keep-days. The command log is kept."""
+    db_path = _ledger_db(db)
+    storage = StorageEngine(db_path=db_path)
+    with storage:
+        counts = collect(db_path.parent, LedgerStore(storage), now=time.time(),
+                         keep_days=keep_days)
+    with contextlib.suppress(OSError):
+        (db_path.parent / "last-gc").touch()
+    if not quiet:
+        click.echo(f"ack gc: {counts['expired']} expired, {counts['capped']} over the size cap, "
+                   f"{counts['shadows']} repos checked"
+                   + (f", {counts['errors']} errors" if counts["errors"] else ""))
+
+
+def _default_base(root: Path) -> str | None:
+    """Where this branch left the default branch: merge-base with origin/HEAD,
+    else main, else master. None when HEAD has not left it."""
+    head = git(["rev-parse", "HEAD"], cwd=root, check=False).stdout.decode().strip()
+    for ref in ("origin/HEAD", "main", "master"):
+        out = git(["merge-base", "HEAD", ref], cwd=root, check=False)
+        base = out.stdout.decode().strip()
+        if out.returncode == 0 and base:
+            return None if base == head else base
+    return None
+
+
+def _gh(args: list[str], body: str | None = None) -> str:
+    try:
+        done = subprocess.run(["gh", *args], input=body, capture_output=True, text=True,  # noqa: S607
+                              timeout=60)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise click.ClickException(f"gh did not run: {exc}") from None
+    if done.returncode != 0:
+        first = (done.stderr.strip().splitlines() or ["no message"])[0]
+        raise click.ClickException(f"gh {args[0]} failed: {first}")
+    return done.stdout
+
+
+def _pr_head(pr: str) -> tuple[str, str]:
+    """The PR's number and the commit it is at on GitHub."""
+    if pr == "current":
+        pr = _gh(["pr", "view", "--json", "number", "-q", ".number"]).strip()
+    return pr, _gh(["pr", "view", pr, "--json", "headRefOid", "-q", ".headRefOid"]).strip()
+
+
+def _post_receipt(pr: str, body: str) -> str:
+    """Update the PR's existing receipt comment, or add one."""
+    comments = json.loads(_gh(["api", f"repos/{{owner}}/{{repo}}/issues/{pr}/comments",
+                               "--paginate"]) or "[]")
+    for comment in comments if isinstance(comments, list) else []:
+        if f"<!-- {MARKER}" in str(comment.get("body", "")):
+            _gh(["api", "-X", "PATCH", f"repos/{{owner}}/{{repo}}/issues/comments/"
+                 f"{comment['id']}", "-F", "body=@-"], body)
+            return f"updated the receipt comment on PR #{pr}"
+    _gh(["pr", "comment", pr, "--body-file", "-"], body)
+    return f"added a receipt comment to PR #{pr}"
+
+
+@main.command(name="receipt")
+@click.option("--json", "as_json", is_flag=True, help="Print JSON instead of Markdown.")
+@click.option("--base", default=None, help="Base ref (default: merge-base with main).")
+@click.option("--head", default="HEAD", show_default=True, help="Commit to judge.")
+@click.option("--session", default=None, help="Only this session's commands.")
+@click.option("--since", default=None, help="Only commands since this ISO time.")
+@click.option("--verify", is_flag=True, help="Recheck each session's hash chain.")
+@click.option("--pr", is_flag=False, flag_value="current", default=None, metavar="[N]",
+              help="Post to the PR (asks first).")
+@click.option("--yes", is_flag=True, help="Post without asking.")
+@click.option("--db", default=None, type=click.Path(path_type=Path, resolve_path=True),
+              help="Path to the ACK SQLite database.")
+def cmd_receipt(as_json: bool, base: str | None, head: str, session: str | None,
+                since: str | None, verify: bool, pr: str | None, yes: bool,
+                db: Path | None) -> None:
+    """Say whether the code at HEAD is the code the agent's tests passed on."""
+    def refuse(message: str) -> NoReturn:
+        click.echo(f"ack: {message}", err=True)
+        sys.exit(1)
+
+    repo = repo_info(Path.cwd())
+    if repo is None:
+        refuse("not inside a git repository")
+    since_ts = None
+    if since:
+        try:
+            since_ts = datetime.fromisoformat(since).timestamp()
+        except ValueError:
+            refuse(f"--since wants an ISO time like 2026-12-06T14:00, not {since!r}")
+    db_path = _ledger_db(db)
+    storage = StorageEngine(db_path=db_path)
+    with storage:
+        store = LedgerStore(storage)
+        try:
+            receipt = build_receipt(
+                store, Shadow(db_path.parent, repo), repo,
+                base=base if base else (None if session or since else _default_base(repo.root)),
+                head=head, session=session, since=since_ts, suites=load_suites(repo.root))
+        except GitError as exc:
+            refuse(first_line(exc))
+    if verify:
+        if not receipt.chain:
+            click.echo("no recorded commands in scope")
+        for sid, chain in receipt.chain.items():
+            state = "ok" if chain["ok"] else "BROKEN"
+            click.echo(f"{sid}: {state}, {chain['rows']} rows, head {str(chain['head'])[:12]}")
+        sys.exit(0 if all(c["ok"] for c in receipt.chain.values()) else 1)
+    body = render_json(receipt) if as_json else render_markdown(receipt)
+    click.echo(body)
+    if pr is None:
+        return
+    try:
+        number, pr_head = _pr_head(pr)
+    except click.ClickException as exc:
+        refuse(exc.message)
+    if not pr_head:
+        refuse(f"could not read the commit PR #{number} is at (gh pr view)")
+    if pr_head != receipt.head:
+        # A receipt about code the PR does not show would mislead the reviewer.
+        refuse(f"PR #{number} is at {pr_head[:7]}, but this receipt "
+               f"judges {receipt.head[:7]}: push first, or pass --head {pr_head[:7]}")
+    if not yes and not click.confirm(f"Post this to PR #{number}?", default=False):
+        sys.exit(1)
+    try:
+        click.echo(f"ack: {_post_receipt(number, render_markdown(receipt))}")
+    except click.ClickException as exc:
+        refuse(exc.message)
+
+
 @main.command(name="search")
 @click.argument("query")
 @click.option(
@@ -285,7 +586,7 @@ def cmd_hook_uninstall(user_scope: bool) -> None:
 @click.option(
     "--db",
     default=None,
-    type=click.Path(path_type=Path),
+    type=click.Path(path_type=Path, resolve_path=True),
     help="Path to the ACK SQLite database.",
 )
 def cmd_search(
@@ -350,7 +651,7 @@ def cmd_search(
 @click.option(
     "--db",
     default=None,
-    type=click.Path(path_type=Path),
+    type=click.Path(path_type=Path, resolve_path=True),
     help="Path to the ACK SQLite database.",
 )
 def cmd_recall(
@@ -425,7 +726,7 @@ def cmd_toc(file: Path) -> None:
 @click.option(
     "--db",
     default=None,
-    type=click.Path(path_type=Path),
+    type=click.Path(path_type=Path, resolve_path=True),
     help="Path to the ACK SQLite database.",
 )
 def cmd_sessions(limit: int, db: Path | None) -> None:
