@@ -60,3 +60,12 @@ def test_report_leaves_out_invalid_runs() -> None:
     lines = summarise([row("cart", "ack", 0), row("bank", "ack", 0, invalid="usage_limit")])
     assert any(line.split()[:3] == ["recovery", "ack", "1"] for line in lines)
     assert any("1 invalid run left out" in line for line in lines)
+
+
+def test_claude_runs_without_user_settings() -> None:
+    from eval_restore.run import claude_cmd
+    cmd = claude_cmd("fix it", model="sonnet", session="abc", max_turns=40, budget=2.0)
+    # The person's own CLAUDE.md, plugins and hooks must not shape the agent;
+    # the repo's local settings still load, because they hold ACK's shim.
+    assert cmd[cmd.index("--setting-sources") + 1] == "project,local"
+    assert cmd[:2] == ["claude", "-p"] and "--session-id" in cmd

@@ -186,6 +186,18 @@ def plan_runs(tasks: list[Task], arms: list[str], which: str, *, repeats: int,
     return plan[:limit] if limit is not None else plan
 
 
+def claude_cmd(prompt: str, *, model: str, session: str, max_turns: int,
+               budget: float) -> list[str]:
+    """Headless Claude Code as a stranger would run it: no user-level
+    settings, so the person's own CLAUDE.md, plugins and hooks stay out. The
+    repo's local settings still load; they hold ACK's shell prefix."""
+    return ["claude", "-p", prompt, "--output-format", "json",
+            "--setting-sources", "project,local",
+            "--permission-mode", "acceptEdits", "--allowedTools", TOOLS,
+            "--max-turns", str(max_turns), "--model", model,
+            "--session-id", session, "--max-budget-usd", str(budget)]
+
+
 def one_run(task: Task, *, arm: str, which: str, repeat: int, args: argparse.Namespace,
             ) -> dict[str, object]:
     run_dir = Path(tempfile.mkdtemp(prefix=f"ack-eval-{task.name}-"))
@@ -210,10 +222,8 @@ def one_run(task: Task, *, arm: str, which: str, repeat: int, args: argparse.Nam
     if not natural:
         for cmd in task.breakage:
             ack_exec(repo, db, session, ["sh", "-c", cmd], env)
-    cmd = ["claude", "-p", prompt_for(task, natural=natural), "--output-format", "json",
-           "--permission-mode", "acceptEdits", "--allowedTools", TOOLS,
-           "--max-turns", str(args.max_turns), "--model", args.model,
-           "--session-id", session, "--max-budget-usd", str(args.budget_per_run)]
+    cmd = claude_cmd(prompt_for(task, natural=natural), model=args.model, session=session,
+                     max_turns=args.max_turns, budget=args.budget_per_run)
     started = time.monotonic()
     try:
         proc = subprocess.run(cmd, cwd=repo, env=env, capture_output=True, text=True,
