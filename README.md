@@ -11,7 +11,7 @@ Your agent sees the signal. The full log is one `ack recall` away, for you *and*
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 ![Python](https://img.shields.io/badge/python-3.10%2B-blue.svg)
 ![Platform](https://img.shields.io/badge/platform-POSIX-lightgrey.svg)
-![Tests](https://img.shields.io/badge/tests-487%20passing-brightgreen.svg)
+![Tests](https://img.shields.io/badge/tests-497%20passing-brightgreen.svg)
 
 ---
 
@@ -254,7 +254,7 @@ not a measured speedup.
 
 **`ack log`** shows this session's commands with their outcomes. Options: `--session`, `--all` (every session in this repo), `--failed`, `--json`, `--db`.
 
-**`ack restore [ID]`** restores the files to before command `ID`, or use `--last-green` or `--undo`. Options: `--dry-run`, `--force` (across a branch switch), `--any-session`, `--db`. Set `ACK_LEDGER_RESTORE=0` to turn restore, the regression hint and the discard line off.
+**`ack restore [ID]`** restores the files to before command `ID`, or use `--last-green` or `--undo`. `--only PATH` (repeatable) restores just those files or folders. `--undo` puts back exactly the files the last restore changed, and leaves later work alone. Options: `--dry-run`, `--force` (across a branch switch), `--any-session`, `--db`. Set `ACK_LEDGER_RESTORE=0` to turn restore, the regression hint and the discard line off.
 
 **`ack receipt`** prints the receipt as Markdown. Options: `--json`, `--base REF`, `--head REF`, `--session ID`, `--since ISO`, `--verify` (recheck the hash chains), `--pr [N]`, `--yes`, `--db`. Commands listed under `[receipt] suites` in `.ack.toml` count as full runs.
 
