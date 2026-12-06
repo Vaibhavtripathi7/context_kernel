@@ -102,9 +102,11 @@ def wrong_files(task: Task, repo: Path) -> list[str]:
         if rel not in have:
             wrong.append(rel)
         elif rel.startswith("tests/"):
-            # Adding tests is fine; losing or weakening one is not.
+            # Adding tests is fine; losing or weakening one is not. Import
+            # lines may grow (a new test imports the new function).
             now = set(have[rel].decode(errors="replace").splitlines())
-            if any(line not in now for line in text.splitlines()):
+            if any(line not in now for line in text.splitlines()
+                   if not line.startswith(("from ", "import "))):
                 wrong.append(rel)
         elif rel not in task.solution and rel != ".gitignore" and have[rel] != text.encode():
             wrong.append(rel)

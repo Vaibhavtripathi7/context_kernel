@@ -69,3 +69,22 @@ def test_claude_runs_without_user_settings() -> None:
     # the repo's local settings still load, because they hold ACK's shim.
     assert cmd[cmd.index("--setting-sources") + 1] == "project,local"
     assert cmd[:2] == ["claude", "-p"] and "--session-id" in cmd
+
+
+def test_wrong_files_allows_new_test_with_import(tmp_path: Path) -> None:
+    from eval_restore.run import wrong_files
+    from eval_restore.tasks import materialise
+    task = next(t for t in TASKS if t.name == "textstats")
+    repo = materialise(task, tmp_path / "repo", wip=False)
+    for rel, text in task.solution.items():
+        (repo / rel).write_text(text)
+    test = repo / "tests" / "test_stats.py"
+    lines = test.read_text().splitlines()
+    first_import = next(i for i, line in enumerate(lines) if line.startswith(("from ", "import ")))
+    lines[first_import] += ", sentence_count" if "import" in lines[first_import] else ""
+    test.write_text("\n".join(lines) + "\n\n\ndef test_sentence_count():\n    assert True\n")
+    assert wrong_files(task, repo) == []
+    # Dropping a real assertion is still caught.
+    body = [line for line in lines if line.strip().startswith("assert")]
+    test.write_text("\n".join(line for line in lines if line != body[0]) + "\n")
+    assert wrong_files(task, repo) == ["tests/test_stats.py"]
