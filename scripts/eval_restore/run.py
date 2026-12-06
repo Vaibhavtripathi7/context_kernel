@@ -233,6 +233,9 @@ def one_run(task: Task, *, arm: str, which: str, repeat: int, args: argparse.Nam
     record["invalid"] = invalid_reason(result)
     record.update({
         "turns": result.get("num_turns"),
+        # The agent's last message: says why a run that "succeeded" left the
+        # suite red (gave up, misread the task, claimed done).
+        "final_message": str(result.get("result") or "")[-1500:],
         "cost_usd": result.get("total_cost_usd"),
         "result_subtype": result.get("subtype"),
         "is_error": result.get("is_error"),
