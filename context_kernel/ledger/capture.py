@@ -15,6 +15,7 @@ from pathlib import Path
 
 from ..memory.storage import StorageEngine
 from .commands import SNAPSHOT, classify, leading_cd, signature
+from .discard import discard_note, discarded
 from .gc import maybe_collect_in_background
 from .gitutil import RepoInfo, repo_id, repo_info
 from .hint import load_shown, regression_hint, save_shown
@@ -177,9 +178,17 @@ class CommandCapture:
             if self.snapping and not self.was_open and self._breaker_open():
                 extra += BREAKER_NOTICE
             extra += self._hint(row)
+            extra += self._discard_note(row)
         except Exception:  # noqa: BLE001
             return b""
         return extra
+
+    def _discard_note(self, row: CommandRow) -> bytes:
+        shadow = self.shadow
+        if shadow is None or os.environ.get("ACK_LEDGER_RESTORE") == "0":
+            return b""
+        paths = discarded(shadow, row)
+        return discard_note(paths, row.id, self.restore_cmd).encode() if paths else b""
 
     def _hint(self, row: CommandRow) -> bytes:
         shadow = self.shadow

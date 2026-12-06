@@ -109,6 +109,20 @@ def classify(cmd: str) -> Kind:
     return "read" if worst == "ack" else worst
 
 
+def runs_git_stash(cmd: str) -> bool:
+    """Whether any stage of the command is `git stash`, which keeps the work
+    it takes off the disk."""
+    try:
+        stages = _parse(cmd)
+    except ValueError:
+        return False
+    for stage in stages:
+        prog, args = _program(stage.words)
+        if prog == "git" and "stash" in args:
+            return True
+    return False
+
+
 def signature(cmd: str) -> str | None:
     """The test command with output plumbing and verbosity flags removed, so two
     runs of the same tests compare equal."""
