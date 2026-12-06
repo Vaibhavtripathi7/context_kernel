@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from ..text import short_command
-from .gitutil import RepoInfo, git
+from .gitutil import GitError, RepoInfo, git
 from .snapshot import Shadow
 from .store import CommandRow, LedgerStore
 
@@ -179,7 +179,10 @@ def restore(
             if change.status == "D":
                 result.deleted.append(change.path)
             elif change.status == "A":
-                if os.path.lexists(repo.root / change.path):
+                # A folder here may only hold paths this restore deletes; that
+                # is checked again after the deletions.
+                path = repo.root / change.path
+                if os.path.lexists(path) and (path.is_symlink() or not path.is_dir()):
                     result.skipped.append(change.path)  # on disk, not in the undo point
                 else:
                     result.added.append(change.path)
@@ -189,20 +192,67 @@ def restore(
             names.sort()
         if dry_run:
             return result
-        for rel in result.deleted:
-            _remove(repo.root, rel)
-        chosen = set(result.reverted + result.added)
-        shadow.checkout_entries([c for c in writes if c.path in chosen])
+        # The row carries the undo point, so it is written before the first
+        # change: whatever happens next, `ack restore --undo` can find it.
         row_id = store.begin(session_id=session_id, cwd=str(repo.root), repo=repo,
                              command_text=label, kind="ack", signature=None,
                              ack_pid=os.getpid(), ack_pid_start=None)
         store.set_pre(row_id, undo.tree, None)
+        result.row_id = row_id
+        try:
+            for rel in result.deleted:
+                _remove(repo.root, rel)
+            for rel in list(result.added):
+                if _occupied(repo.root / rel):  # a folder that held files we keep
+                    result.added.remove(rel)
+                    result.skipped.append(rel)
+            chosen = set(result.reverted + result.added)
+            shadow.checkout_entries([c for c in writes if c.path in chosen])
+        except (GitError, OSError) as exc:
+            back = _rollback(shadow, repo, undo.tree, target_tree, result)
+            store.finish(row_id, exit_code=1, status="done", outcome=None, tests_passed=None,
+                         tests_failed=None, outcome_source=None, post_tree=None,
+                         files_changed=None, note="failed")
+            first = (str(exc).strip().splitlines() or [type(exc).__name__])[0]
+            state = ("the files are back as they were" if back
+                     else "some files may be half restored; run ack restore --undo")
+            raise RestoreRefused(f"restore failed partway ({first}); {state} "
+                                 f"(undo point kept: ack restore --undo)") from None
         store.finish(row_id, exit_code=0, status="done", outcome=None, tests_passed=None,
                      tests_failed=None, outcome_source=None, post_tree=target_tree,
                      files_changed=len(result.reverted) + len(result.added)
                      + len(result.deleted), note=None)
-        result.row_id = row_id
         return result
+
+
+def _occupied(path: Path) -> bool:
+    """Something on disk that restore must not write over: a file, a link, or
+    a folder that still has anything in it."""
+    if path.is_symlink() or path.is_file():
+        return True
+    if path.is_dir():
+        return any(path.iterdir())
+    return os.path.lexists(path)
+
+
+def _rollback(shadow: Shadow, repo: RepoInfo, undo_tree: str, target_tree: str,
+              result: RestoreResult) -> bool:
+    """Best effort: put every path this restore may have touched back to the
+    undo point. True when every path made it."""
+    ok = True
+    for rel in result.added:
+        try:
+            _remove(repo.root, rel)
+        except OSError:
+            ok = False
+    for entry in shadow.raw_diff(target_tree, undo_tree):
+        if entry.status == "D" or entry.mode == "160000":
+            continue
+        try:
+            shadow.checkout_entries([entry])
+        except (GitError, OSError):
+            ok = False
+    return ok
 
 
 def undo_last(store: LedgerStore, shadow: Shadow, repo: RepoInfo, session_id: str,

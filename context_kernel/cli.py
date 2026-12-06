@@ -403,6 +403,8 @@ def cmd_restore(command_id: int | None, last_green: bool, undo: bool, dry_run: b
                                  dry_run=dry_run, force=force, label=label)
         except RestoreRefused as exc:
             refuse(str(exc))
+        except (GitError, OSError) as exc:
+            refuse(f"restore did not run: {(str(exc).strip().splitlines() or ['error'])[0]}")
         done_to = result.target
         since = [r for r in store.repo_rows(repo_id(repo.root),
                                             done_to.started_at if done_to else None)

@@ -236,7 +236,20 @@ def _random_op(rng: random.Random, root: Path) -> None:
     names = [f"f{i}.txt" for i in range(6)] + [f"d{j}/g{i}.py" for j in range(2)
                                                for i in range(3)]
     path = root / rng.choice(names)
-    op = rng.choice(["create", "edit", "delete", "rename", "chmod", "symlink"])
+    op = rng.choice(["create", "edit", "delete", "rename", "chmod", "symlink", "swap"])
+    if op == "swap":  # one path flips between a file and a folder
+        flip = root / "flip"
+        if flip.is_dir() and not flip.is_symlink():
+            for child in flip.iterdir():
+                child.unlink()
+            flip.rmdir()
+            flip.write_text(f"file {rng.random()}\n")
+        else:
+            if flip.exists() or flip.is_symlink():
+                flip.unlink()
+            flip.mkdir()
+            (flip / "inside.txt").write_text(f"dir {rng.random()}\n")
+        return
     if op in ("create", "edit"):
         path.parent.mkdir(exist_ok=True)
         if path.is_symlink():
@@ -356,3 +369,39 @@ def test_note_shortens_program_path() -> None:
     result = RestoreResult(target=target, target_tree="t", undo_tree="u", reverted=["a.py"])
     note = render_note(result, rows_since=[], head_then=None, head_now=None, other_sessions=[])
     assert note.startswith("ack: restored 1 file to 09:00, before `python -m pytest -q` passed")
+
+
+# ── final review fixes ─────────────────────────────────────────────────────
+
+def test_restore_failure_rolls_back_and_stays_undoable(git_repo: Path, tmp_path: Path,
+                                                       store: LedgerStore) -> None:
+    shadow = shadow_of(git_repo, tmp_path)
+    (git_repo / "ro").mkdir()
+    (git_repo / "ro" / "a.txt").write_text("green\n")
+    green = record(store, git_repo, shadow)
+    (git_repo / "ro" / "a.txt").write_text("newer\n")
+    (git_repo / "newwork.py").write_text("my new work\n")
+    (git_repo / "ro").chmod(0o555)
+    try:
+        with pytest.raises(RestoreRefused, match="undo"):
+            do_restore(store, git_repo, shadow, green)
+    finally:
+        (git_repo / "ro").chmod(0o755)
+    assert (git_repo / "newwork.py").read_text() == "my new work\n"
+    rows = [r for r in store.session_rows("s") if r.kind == "ack"]
+    assert len(rows) == 1 and rows[0].pre_tree
+
+
+def test_restore_across_file_dir_swap_is_undoable(git_repo: Path, tmp_path: Path,
+                                                  store: LedgerStore) -> None:
+    shadow = shadow_of(git_repo, tmp_path)
+    (git_repo / "x").mkdir()
+    (git_repo / "x" / "a.txt").write_text("old dir\n")
+    green = record(store, git_repo, shadow)
+    (git_repo / "x" / "a.txt").unlink()
+    (git_repo / "x").rmdir()
+    (git_repo / "x").write_text("user work\n")
+    do_restore(store, git_repo, shadow, green)
+    assert (git_repo / "x" / "a.txt").read_text() == "old dir\n"
+    undo_last(store, shadow, info(git_repo), "s")
+    assert (git_repo / "x").read_text() == "user work\n"
