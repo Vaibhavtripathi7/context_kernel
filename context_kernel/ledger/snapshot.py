@@ -153,6 +153,7 @@ class Shadow:
         deadline = _Deadline(timeout)
         try:
             self.ensure()
+            self._clear_stale_locks(session_id)
             try:
                 with self._index(session_id, deadline) as index:
                     skipped, tree = self._hash_worktree(index, deadline)
@@ -184,22 +185,26 @@ class Shadow:
             first = (str(exc).strip().splitlines() or [type(exc).__name__])[0]
             return SnapResult(None, f"error: {first}"[:200], ())
 
-    def _reset_session(self, session_id: str) -> bool:
-        """Drop the session's private index and any lock older than a minute.
-        True when there was something to reset."""
+    def _clear_stale_locks(self, session_id: str) -> None:
+        """Remove this session's locks left by a killed run (older than a
+        minute; a live snapshot holds its locks for well under a second)."""
         name = _safe_name(session_id)
         stale = time.time() - STALE_LOCK
-        reset = False
-        for path in (self.path / f"index-{name}", self.path / f"tip-{name}"):
-            if path.exists():
-                path.unlink(missing_ok=True)
-                reset = True
         for lock in (self.path / f"index-{name}.lock",
                      self.path / "refs" / "sessions" / f"{name}.lock"):
             with contextlib.suppress(OSError):
                 if lock.stat().st_mtime < stale:
                     lock.unlink()
-                    reset = True
+
+    def _reset_session(self, session_id: str) -> bool:
+        """Drop the session's private index and cached tip. True when there
+        was something to reset."""
+        name = _safe_name(session_id)
+        reset = False
+        for path in (self.path / f"index-{name}", self.path / f"tip-{name}"):
+            if path.exists():
+                path.unlink(missing_ok=True)
+                reset = True
         return reset
 
     def _hash_worktree(self, index: Path, deadline: _Deadline) -> tuple[tuple[str, ...], str]:
