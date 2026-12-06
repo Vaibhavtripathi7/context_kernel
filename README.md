@@ -205,6 +205,11 @@ output: when it last passed, which files changed since, which of those exist
 in no commit (only in ACK's snapshot), and the command to go back. It is shown
 once per regression.
 
+**When a git command throws away work no commit has**, such as `git restore`,
+`git checkout -- .`, `git reset --hard` or `git clean`, the agent sees which
+files were lost and the `ack restore <id>` that brings them back. `git stash`
+keeps its work, so it gets no line.
+
 **`ack restore --last-green`** puts the files back as they were before the
 last passing run. It snapshots the current state first, so `ack restore --undo`
 always brings your files back. It writes only the files that differ, never
@@ -249,7 +254,7 @@ not a measured speedup.
 
 **`ack log`** shows this session's commands with their outcomes. Options: `--session`, `--all` (every session in this repo), `--failed`, `--json`, `--db`.
 
-**`ack restore [ID]`** restores the files to before command `ID`, or use `--last-green` or `--undo`. Options: `--dry-run`, `--force` (across a branch switch), `--any-session`, `--db`. Set `ACK_LEDGER_RESTORE=0` to turn restore and the regression hint off.
+**`ack restore [ID]`** restores the files to before command `ID`, or use `--last-green` or `--undo`. Options: `--dry-run`, `--force` (across a branch switch), `--any-session`, `--db`. Set `ACK_LEDGER_RESTORE=0` to turn restore, the regression hint and the discard line off.
 
 **`ack receipt`** prints the receipt as Markdown. Options: `--json`, `--base REF`, `--head REF`, `--session ID`, `--since ISO`, `--verify` (recheck the hash chains), `--pr [N]`, `--yes`, `--db`. Commands listed under `[receipt] suites` in `.ack.toml` count as full runs.
 
