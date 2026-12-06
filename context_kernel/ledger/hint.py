@@ -44,7 +44,8 @@ def regression_hint(
     """The hint text, or None. Adds the pair it reports to `shown`."""
     if row.kind != "test" or row.outcome != "fail" or not row.signature or shadow is None:
         return None
-    greens = [r for r in store.session_rows(row.session_id, row.repo_id)
+    rows = store.session_rows(row.session_id, row.repo_id)
+    greens = [r for r in rows
               if r.id != row.id and r.started_at <= row.started_at and r.outcome == "pass"
               and r.signature == row.signature and r.pre_tree]
     if not greens:
@@ -72,6 +73,13 @@ def regression_hint(
         names = ", ".join(" ".join(p.split()) for p in only[:MAX_NAMES])
         more = f" (+{len(only) - MAX_NAMES} more)" if len(only) > MAX_NAMES else ""
         second += f" In no commit, only in that snapshot: {names}{more}."
+    # Dependencies live in folders ACK does not snapshot (venvs, node_modules);
+    # the ledger knows every install command, which says they changed.
+    installs = [short_command(r.command_text) for r in rows
+                if r.kind == "install" and green.started_at < r.started_at < row.started_at]
+    if installs:
+        more = f" (+{len(installs) - MAX_NAMES} more)" if len(installs) > MAX_NAMES else ""
+        second += f" Installed since: {'; '.join(installs[:MAX_NAMES])}{more}."
     return f"{first}\n     {second} Go back: {restore_cmd}\n"
 
 

@@ -124,3 +124,20 @@ def test_hint_omits_snapshot_line_when_all_committed(git_repo: Path, tmp_path: P
     (git_repo / "app.py").write_text("broken\n")
     _, out = run(git_repo, tmp_path, "pytest", FAIL)
     assert b"only in that snapshot" not in out
+
+
+def test_hint_names_installs_since_green(git_repo: Path, tmp_path: Path) -> None:
+    run(git_repo, tmp_path, "pytest", PASS)
+    run(git_repo, tmp_path, "pip install requests==2.0")
+    _, out = run(git_repo, tmp_path, "pytest", FAIL)
+    text = out.decode()
+    assert "No files changed since that run." in text
+    assert "Installed since: pip install requests==2.0." in text
+
+
+def test_hint_without_installs_has_no_install_line(git_repo: Path, tmp_path: Path) -> None:
+    run(git_repo, tmp_path, "pip install requests")
+    run(git_repo, tmp_path, "pytest", PASS)
+    (git_repo / "app.py").write_text("broken\n")
+    _, out = run(git_repo, tmp_path, "pytest", FAIL)
+    assert b"Installed since" not in out
