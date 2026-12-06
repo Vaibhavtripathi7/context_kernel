@@ -1,12 +1,12 @@
 [tool.poetry]
 name = "context-kernel"
 version = "0.1.0"
-description = "ACK: Agent Context Kernel — intelligent memory middleware for AI coding agents"
+description = "ACK: prunes what coding agents read, records every command they run, restores their work, and shows whether tests passed on the code you merge"
 authors = ["Vaibhav Tripathi <vaibhavtripathi2020@gmail.com>"]
 license = "MIT"
 readme = "README.md"
 repository = "https://github.com/Vaibhavtripathi7/context_kernel"
-keywords = ["llm", "ai-agents", "context-window", "pty", "developer-tools"]
+keywords = ["llm", "ai-agents", "coding-agents", "claude-code", "context-window", "developer-tools"]
 classifiers = [
     "Development Status :: 4 - Beta",
     "Environment :: Console",
@@ -17,6 +17,7 @@ classifiers = [
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
     "Topic :: Software Development :: Build Tools",
 ]
 packages = [{ include = "context_kernel" }]
