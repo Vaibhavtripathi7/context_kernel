@@ -364,10 +364,13 @@ def _ledger_db(db: Path | None) -> Path:
 @click.option("--dry-run", is_flag=True, help="Show what would change; change nothing.")
 @click.option("--force", is_flag=True, help="Restore across a branch switch.")
 @click.option("--any-session", is_flag=True, help="Look in every session in this repo.")
+@click.option("--only", "only", multiple=True, metavar="PATH",
+              help="Restore only this file or folder (repeatable).")
 @click.option("--db", default=None, type=click.Path(path_type=Path, resolve_path=True),
               help="Path to the ACK SQLite database.")
 def cmd_restore(command_id: int | None, last_green: bool, undo: bool, dry_run: bool,
-                force: bool, any_session: bool, db: Path | None) -> None:
+                force: bool, any_session: bool, only: tuple[str, ...],
+                db: Path | None) -> None:
     """Put the files back as they were before COMMAND_ID, or the last green run.
 
     Every restore saves the current files first, so `ack restore --undo` brings
@@ -379,9 +382,20 @@ def cmd_restore(command_id: int | None, last_green: bool, undo: bool, dry_run: b
 
     if (command_id is not None) + last_green + undo != 1:
         refuse("give exactly one of COMMAND_ID, --last-green or --undo")
+    if only and undo:
+        refuse("--undo puts back exactly what the last restore changed; it takes no --only")
     repo = repo_info(Path.cwd())
     if repo is None:
         refuse("not inside a git repository, so there are no snapshots here")
+    paths: list[str] | None = None
+    if only:
+        paths = []
+        for raw in only:
+            full = (Path.cwd() / raw).resolve()
+            try:
+                paths.append(full.relative_to(repo.root.resolve()).as_posix())
+            except ValueError:
+                refuse(f"{raw} is outside this repository")
     db_path = _ledger_db(db)
     storage = StorageEngine(db_path=db_path)
     with storage:
@@ -400,7 +414,7 @@ def cmd_restore(command_id: int | None, last_green: bool, undo: bool, dry_run: b
                 label = "ack restore " + ("--last-green" if last_green else f"#{command_id}")
                 result = restore(store=store, shadow=shadow, repo=repo, session_id=session,
                                  target_tree=target.pre_tree or "", target=target,
-                                 dry_run=dry_run, force=force, label=label)
+                                 dry_run=dry_run, force=force, label=label, only=paths)
         except RestoreRefused as exc:
             refuse(str(exc))
         except (GitError, OSError) as exc:

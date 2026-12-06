@@ -164,6 +164,7 @@ def restore(
     force: bool,
     label: str = "ack restore",
     skipped: list[str] | None = None,
+    only: list[str] | None = None,
 ) -> RestoreResult:
     if os.environ.get("ACK_LEDGER_RESTORE") == "0" and label != "ack restore --undo":
         raise RestoreRefused("restore is disabled (ACK_LEDGER_RESTORE=0)")
@@ -173,6 +174,8 @@ def restore(
         if not undo.tree:
             raise RestoreRefused(f"could not snapshot the current files first ({undo.note})")
         changes = shadow.raw_diff(undo.tree, target_tree)
+        if only is not None:
+            changes = [c for c in changes if _within(c.path, only)]
         writes = [c for c in changes if c.status != "D" and c.mode != "160000"]
         gone = shadow.missing_objects([c.oid for c in writes])
         missing = sorted(c.path for c in writes if c.oid in gone)
@@ -232,8 +235,12 @@ def restore(
                      else "some files may be half restored; run ack restore --undo")
             raise RestoreRefused(f"restore failed partway ({first}); {state} "
                                  f"(undo point kept: ack restore --undo)") from None
+        # Record the files as they are now, not the target: a partial restore
+        # (--only) leaves other files as they were, and undo must too.
+        after = shadow.snapshot(session_id, timeout=30)
         store.finish(row_id, exit_code=0, status="done", outcome=None, tests_passed=None,
-                     tests_failed=None, outcome_source=None, post_tree=target_tree,
+                     tests_failed=None, outcome_source=None,
+                     post_tree=after.tree or target_tree,
                      files_changed=len(result.reverted) + len(result.added)
                      + len(result.deleted), note=None)
         return result
@@ -269,15 +276,24 @@ def _rollback(shadow: Shadow, repo: RepoInfo, undo_tree: str, target_tree: str,
     return ok
 
 
+def _within(path: str, only: list[str]) -> bool:
+    return any(path == p.rstrip("/") or path.startswith(p.rstrip("/") + "/") for p in only)
+
+
 def undo_last(store: LedgerStore, shadow: Shadow, repo: RepoInfo, session_id: str,
               *, dry_run: bool = False) -> RestoreResult:
-    """Undo the newest restore in this session: go back to its undo point."""
+    """Undo the newest restore in this session: put back the files it changed,
+    as they were just before it. Work done since on other files stays."""
     for row in reversed(store.session_rows(session_id)):
         if row.kind == "ack" and row.command_text.startswith("ack restore") and row.pre_tree:
+            # A restore that finished recorded what it wrote (post_tree); one
+            # that failed partway goes back to its whole undo point.
+            touched = ([c.path for c in shadow.diff(row.pre_tree, row.post_tree)]
+                       if row.post_tree else None)
             return restore(store=store, shadow=shadow, repo=repo, session_id=session_id,
                            target_tree=row.pre_tree, target=None, dry_run=dry_run,
                            force=True, label="ack restore --undo",
-                           skipped=skipped_paths(row))
+                           skipped=skipped_paths(row), only=touched)
     raise RestoreRefused("there is no restore to undo in this session")
 
 

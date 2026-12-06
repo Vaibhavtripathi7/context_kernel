@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import random
+import sqlite3
 import stat
 import sys
 import time
@@ -455,3 +456,66 @@ def test_last_green_fallback_prefers_current_branch(git_repo: Path, tmp_path: Pa
     found = find_target(store, session_id="c", repo_id=repo_id(git_repo), last_green=True,
                         command_id=None, any_session=False, branch=info(git_repo).branch)
     assert found.id == on_main.id
+
+
+def test_restore_only_given_paths(git_repo: Path, tmp_path: Path, store: LedgerStore) -> None:
+    shadow = shadow_of(git_repo, tmp_path)
+    (git_repo / "a.py").write_text("a green\n")
+    (git_repo / "lib").mkdir()
+    (git_repo / "lib" / "b.py").write_text("b green\n")
+    green = record(store, git_repo, shadow)
+    (git_repo / "a.py").write_text("a newer\n")
+    (git_repo / "lib" / "b.py").write_text("b newer\n")
+    result = restore(store=store, shadow=shadow, repo=info(git_repo), session_id="s",
+                     target_tree=green.pre_tree or "", target=green, dry_run=False,
+                     force=False, only=["lib/"])
+    assert result.reverted == ["lib/b.py"]
+    assert (git_repo / "lib" / "b.py").read_text() == "b green\n"
+    assert (git_repo / "a.py").read_text() == "a newer\n"
+
+
+def test_undo_touches_only_what_the_restore_changed(git_repo: Path, tmp_path: Path,
+                                                    store: LedgerStore) -> None:
+    shadow = shadow_of(git_repo, tmp_path)
+    green = record(store, git_repo, shadow)
+    (git_repo / "app.py").write_text("newer\n")
+    do_restore(store, git_repo, shadow, green)
+    (git_repo / "later.py").write_text("work after the restore\n")
+    result = undo_last(store, shadow, info(git_repo), "s")
+    assert result.reverted == ["app.py"] and result.deleted == []
+    assert (git_repo / "later.py").read_text() == "work after the restore\n"
+    assert (git_repo / "app.py").read_text() == "newer\n"
+
+
+def test_undo_after_partial_restore_leaves_other_files(git_repo: Path, tmp_path: Path,
+                                                      store: LedgerStore) -> None:
+    shadow = shadow_of(git_repo, tmp_path)
+    (git_repo / "a.py").write_text("a green\n")
+    (git_repo / "b.py").write_text("b green\n")
+    green = record(store, git_repo, shadow)
+    (git_repo / "a.py").write_text("a newer\n")
+    (git_repo / "b.py").write_text("b newer\n")
+    restore(store=store, shadow=shadow, repo=info(git_repo), session_id="s",
+            target_tree=green.pre_tree or "", target=green, dry_run=False, force=False,
+            only=["a.py"])
+    (git_repo / "b.py").write_text("b later\n")
+    result = undo_last(store, shadow, info(git_repo), "s")
+    assert result.reverted == ["a.py"]
+    assert (git_repo / "a.py").read_text() == "a newer\n"
+    assert (git_repo / "b.py").read_text() == "b later\n"
+
+
+@pytest.mark.integration
+def test_cli_restore_only(git_repo: Path, tmp_path: Path) -> None:
+    db = str(tmp_path / "k.db")
+    (git_repo / "b.py").write_text("b green\n")
+    run_ack(["exec", "--session", "s", "--db", db, "--", "true"], git_repo)
+    rid = run_ack(["exec", "--session", "s", "--db", db, "--", "rm", "b.py"], git_repo)
+    assert rid.returncode == 0
+    (git_repo / "app.py").write_text("keep this edit\n")
+    con = sqlite3.connect(db)
+    row = con.execute("SELECT id FROM commands WHERE command_text = 'rm b.py'").fetchone()[0]
+    res = run_ack(["restore", str(row), "--only", "b.py", "--db", db], git_repo)
+    assert res.returncode == 0, res.stderr
+    assert (git_repo / "b.py").read_text() == "b green\n"
+    assert (git_repo / "app.py").read_text() == "keep this edit\n"
