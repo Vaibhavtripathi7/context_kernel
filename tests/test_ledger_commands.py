@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import shlex
+from pathlib import Path
 
 import pytest
 
@@ -117,3 +118,34 @@ def test_leading_cd() -> None:
     assert leading_cd("cd 'my dir'; ls") == "my dir"
     assert leading_cd("pytest") is None
     assert leading_cd("cd") is None
+
+
+@pytest.mark.parametrize(("cmd", "kind"), [
+    ("awk -i inplace '{print}' f", "write"),
+    ("gawk -i inplace '{print}' f", "write"),
+    ("awk '{print $1}' f", "read"),
+    ("sort -o f f", "write"),
+    ("sort --output=f f", "write"),
+    ("sort f", "read"),
+    ("source ./setup.sh", "other"),
+    (". ./setup.sh", "other"),
+])
+def test_classify_hidden_writes(cmd: str, kind: str) -> None:
+    assert classify(cmd) == kind
+
+
+@pytest.mark.parametrize(("sig", "full"), [
+    ("pytest tests", True),
+    ("pytest test/", True),
+    ("pytest tests/unit", False),
+    ("pytest tests/unit/", False),
+    ("pytest src/pkg/tests", False),
+])
+def test_is_full_run_nested_dirs(sig: str, full: bool) -> None:
+    assert is_full_run(sig) is full
+
+
+def test_claude_wrapper_source_does_not_count(tmp_path: Path) -> None:
+    from context_kernel.ledger.commands import extract_command
+    from tests.conftest import claude_script
+    assert classify(extract_command(claude_script("ls -la", tmp_path)) or "") == "read"

@@ -34,11 +34,11 @@ _PYTHON     = re.compile(r"^(?:.*/)?python(?:\d+(?:\.\d+)?)?$")
 
 _READ = {
     "ls", "cat", "head", "tail", "grep", "egrep", "fgrep", "rg", "ag", "fd", "wc", "less",
-    "more", "file", "stat", "du", "df", "tree", "sort", "uniq", "cut", "awk", "jq", "yq",
+    "more", "file", "stat", "du", "df", "tree", "uniq", "cut", "jq", "yq",
     "diff", "cmp", "basename", "dirname", "realpath", "readlink", "printenv", "date",
     "whoami", "id", "uname", "ps", "sleep", "xxd", "od", "hexdump", "man", "which", "type",
     "echo", "printf", "pwd", "cd", "true", "false", "test", "[", "export", "set", "unset",
-    "source", ".", "column", "nl", "tac", "strings", "env", "history", "alias", "tr",
+    "column", "nl", "tac", "strings", "env", "history", "alias", "tr",
 }
 _WRITE = {
     "rm", "rmdir", "mv", "cp", "mkdir", "touch", "ln", "chmod", "chown", "truncate", "dd",
@@ -172,6 +172,10 @@ def is_full_run(sig: str) -> bool:
         if re.match(r"^-[km]\S", word) or word.startswith(("--run=", "-run=", "--filter=")):
             return False
         if not word.startswith("-") and word.endswith(_SOURCE_SUFFIXES):
+            return False
+        # A nested test folder (tests/unit) is one part of the suite; a
+        # top-level one (tests, test/) is usually all of it.
+        if not word.startswith("-") and "/" in word.strip("/") and not word.startswith("."):
             return False
     return True
 
@@ -332,6 +336,14 @@ def _program_kind(prog: str, args: list[str]) -> Kind:  # noqa: C901
         return _git_kind(args)
     if prog in _TEST_TOOLS:
         return "test"
+    if prog in ("awk", "gawk"):
+        in_place = any(a == "inplace" for a in args) and "-i" in args
+        return "write" if in_place else "read"
+    if prog == "sort":
+        out = any(a in ("-o", "--output") or a.startswith(("--output=", "-o")) for a in args)
+        return "write" if out else "read"
+    if prog in ("source", "."):
+        return "other"  # runs a script in this shell: it can do anything
     if prog in ("sed", "perl"):
         in_place = any(a == "-i" or a.startswith(("-i", "--in-place")) for a in args)
         return "write" if in_place else ("read" if prog == "sed" else "other")
