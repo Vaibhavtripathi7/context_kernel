@@ -168,12 +168,13 @@ class Shadow:
             return SnapResult(tree, None, skipped)
         except GitTimeout:
             return SnapResult(None, "timeout", ())
-        except Exception:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001
             # A private index or chain left broken by a killed run, a gc, or a
             # path git cannot place: start this session over from a fresh
             # seed once, rather than failing every later snapshot.
             if not self._reset_session(session_id):
-                return SnapResult(None, "error: snapshot failed", ())
+                first = (str(exc).strip().splitlines() or [type(exc).__name__])[0]
+                return SnapResult(None, f"error: {first}"[:200], ())
         try:
             with self._index(session_id, deadline) as index:
                 skipped, tree = self._hash_worktree(index, deadline)

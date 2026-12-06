@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from context_kernel.ledger import snapshot as snapmod
-from context_kernel.ledger.gitutil import GitTimeout, RepoInfo, repo_info
+from context_kernel.ledger.gitutil import GitError, GitTimeout, RepoInfo, repo_info
 from context_kernel.ledger.snapshot import SIZE_LIMIT, Shadow
 from tests.conftest import init_repo, sh
 
@@ -309,3 +309,15 @@ def test_snapshot_clears_stale_locks(git_repo: Path, tmp_path: Path) -> None:
     res = shadow.snapshot("s1")
     assert res.tree, res.note
     assert shadow.chain_length("s1") == 2
+
+
+def test_snapshot_error_keeps_git_message(git_repo: Path, tmp_path: Path,
+                                          monkeypatch: pytest.MonkeyPatch) -> None:
+    shadow = shadow_for(git_repo, tmp_path)
+
+    def boom(*_: object) -> None:
+        raise GitError("fatal: something specific")
+    monkeypatch.setattr(shadow, "_hash_worktree", boom)
+    monkeypatch.setattr(shadow, "_reset_session", lambda _sid: False)
+    res = shadow.snapshot("fresh")
+    assert res.tree is None and res.note == "error: fatal: something specific"
