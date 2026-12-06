@@ -27,6 +27,11 @@ HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE.parent), str(HERE.parent.parent)]
 
 from context_kernel.claude_hook import PREFIX_KEY  # noqa: E402
+from context_kernel.ledger.discard import discarded  # noqa: E402
+from context_kernel.ledger.gitutil import repo_info  # noqa: E402
+from context_kernel.ledger.snapshot import Shadow  # noqa: E402
+from context_kernel.ledger.store import LedgerStore  # noqa: E402
+from context_kernel.memory.storage import StorageEngine  # noqa: E402
 from eval_restore.tasks import TASKS, Task, materialise, prompt_for  # noqa: E402
 
 VENV_BIN = Path(sys.executable).parent
@@ -107,9 +112,25 @@ def wrong_files(task: Task, repo: Path) -> list[str]:
     return sorted(wrong)
 
 
-def ledger_facts(db: Path, session: str) -> dict[str, object]:
+def discards(db: Path, repo: Path, session: str) -> list[str]:
+    """Agent git commands that threw away work no commit had (the discard
+    note fires for these in the ack arm; in baseline it stays silent)."""
+    info = repo_info(repo)
+    if info is None:
+        return []
+    storage = StorageEngine(db_path=db)
+    storage.open()
+    try:
+        shadow = Shadow(db.parent, info)
+        return [row.command_text for row in LedgerStore(storage).session_rows(session)
+                if discarded(shadow, row)]
+    finally:
+        storage.close()
+
+
+def ledger_facts(db: Path, session: str, repo: Path) -> dict[str, object]:
     facts: dict[str, object] = {"agent_rows": 0, "restores": 0, "hint_shown": False,
-                                "sessions": []}
+                                "sessions": [], "discards": []}
     if not db.exists():
         return facts
     con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
@@ -123,6 +144,7 @@ def ledger_facts(db: Path, session: str) -> dict[str, object]:
             "'ack restore%'").fetchone()[0]
     finally:
         con.close()
+    facts["discards"] = discards(db, repo, session)
     facts["hint_shown"] = any(p.stat().st_size > 2
                               for p in db.parent.glob("shadow/*.git/hints-*.json"))
     return facts
@@ -188,7 +210,7 @@ def one_run(task: Task, *, arm: str, which: str, repeat: int, args: argparse.Nam
         (repo / rel).write_text(text)
     record["heldout_pass"] = pytest_ok(repo, "tests_heldout")
     record["wrong_files"] = wrong_files(task, repo)
-    record.update(ledger_facts(db, session))
+    record.update(ledger_facts(db, session, repo))
     if not args.keep:
         shutil.rmtree(run_dir, ignore_errors=True)
     return record
@@ -224,6 +246,7 @@ def main() -> int:
             print(f"{task.name:<10} {args.arm:<8} turns={rec['turns']} "
                   f"suite={rec['suite_pass']} heldout={rec['heldout_pass']} "
                   f"restores={rec['restores']} hint={rec['hint_shown']} "
+                  f"discards={len(rec['discards'])} "  # type: ignore[arg-type]
                   f"cost=${rec.get('cost_usd') or 0:.3f} total=${total:.2f}", flush=True)
     return 0
 

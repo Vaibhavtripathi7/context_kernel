@@ -31,7 +31,7 @@ def summarise(rows: list[dict[str, object]]) -> list[str]:
         groups[(str(row["set"]), str(row["arm"]))].append(row)
     lines = [f"{'set':<9} {'arm':<9} {'runs':>4} {'success':>8} {'turns p50':>9} "
              f"{'turns avg':>9} {'tokens avg':>10} {'cost':>8} {'wall p50':>8} "
-             f"{'wrong':>5} {'restores':>8} {'hints':>5}"]
+             f"{'wrong':>5} {'restores':>8} {'hints':>5} {'discards':>8}"]
     for (which, arm), group in sorted(groups.items()):
         ok = [r for r in group if r["suite_pass"] and r["heldout_pass"]]
         turns = [float(r["turns"]) for r in ok if r.get("turns") is not None]  # type: ignore[arg-type]
@@ -46,7 +46,8 @@ def summarise(rows: list[dict[str, object]]) -> list[str]:
             f"{_num(turns, 'median'):>9} {_num(turns, 'mean'):>9} {_num(tokens, 'mean'):>10} "
             f"${cost:>7.2f} {_num(wall, 'median'):>7}s {wrong:>5.1f} "
             f"{sum(int(r.get('restores') or 0) for r in group):>8} "  # type: ignore[call-overload]
-            f"{sum(1 for r in group if r.get('hint_shown')):>5}")
+            f"{sum(1 for r in group if r.get('hint_shown')):>5} "
+            f"{sum(1 for r in group if r.get('discards')):>8}")
     return lines
 
 
