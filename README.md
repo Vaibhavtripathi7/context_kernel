@@ -356,7 +356,7 @@ window to begin with. Issues and PRs against any layer are welcome.
 - **pytest's own failure format is not pruned yet.** Plain Python tracebacks, Rust/GCC errors and log floods are.
 - **Snapshots skip files over 8 MB and folders with more than 5,000 untracked files**, plus caches and virtualenvs (`__pycache__`, `node_modules`, `.venv`). Restore leaves such files as they are and says so.
 - **Restore cannot undo what happened outside the repo**: commits, pushed branches, installed packages, databases. The note after a restore lists the commands it knows about.
-- **Snapshots on very large repos cost about 0.2 s per writing command** (60,000 files). A snapshot that takes over 1.5 s is skipped, and after two of those snapshots stay off for the session.
+- **Snapshots on very large repos cost about 0.2 s per writing command** (60,000 files). A snapshot that takes over 1.5 s is skipped, and after two skipped or failed snapshots they stay off for the session.
 - **Sandboxed Claude sessions** archive to `$TMPDIR/ack/kernel.db`, because the home directory is read-only there; the banner's recall command points at it.
 
 ---

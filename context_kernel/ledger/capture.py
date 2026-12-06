@@ -25,7 +25,8 @@ from .snapshot import Shadow, SnapResult
 from .store import CommandRow, LedgerStore
 
 BREAKER_TIMEOUTS = 2
-BREAKER_NOTICE = b"ack: snapshots are off in this repo for this session (too slow)\n"
+BREAKER_NOTICE = (b"ack: snapshots are off in this repo for this session"
+                  b" (too slow or failing)\n")
 
 
 def _note(res: SnapResult) -> str | None:
@@ -129,7 +130,8 @@ class CommandCapture:
 
     def _breaker_open(self) -> bool:
         rid = repo_id(self.repo.root) if self.repo else None
-        return rid is not None and self.store.timeouts(self.session_id, rid) >= BREAKER_TIMEOUTS
+        return (rid is not None
+                and self.store.snapshot_failures(self.session_id, rid) >= BREAKER_TIMEOUTS)
 
     def _pre_snapshot(self) -> None:
         try:

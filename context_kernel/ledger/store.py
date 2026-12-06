@@ -210,10 +210,11 @@ class LedgerStore:
         ).fetchone()
         return row[0] if row else None
 
-    def timeouts(self, session_id: str, repo_id: str) -> int:
+    def snapshot_failures(self, session_id: str, repo_id: str) -> int:
+        """Snapshots in this session that timed out or failed."""
         return int(self.storage.conn.execute(
             "SELECT COUNT(*) FROM commands WHERE session_id = ? AND repo_id = ? "
-            "AND snapshot_note = 'timeout'",
+            "AND (snapshot_note = 'timeout' OR snapshot_note LIKE 'error%')",
             (session_id, repo_id),
         ).fetchone()[0])
 

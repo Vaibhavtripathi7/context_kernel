@@ -242,3 +242,70 @@ def test_size_guard_releases_shrunk_dir(git_repo: Path, tmp_path: Path,
     res = shadow.snapshot("s1")
     assert res.skipped == ()
     assert {"gen/3.txt", "gen/4.txt"} <= set(tree_files(shadow, res.tree or ""))
+
+
+def test_snapshot_survives_file_dir_swap(git_repo: Path, tmp_path: Path) -> None:
+    shadow = shadow_for(git_repo, tmp_path)
+    (git_repo / "x").write_text("file\n")
+    assert "x" in tree_files(shadow, shadow.snapshot("s1").tree or "")
+    (git_repo / "x").unlink()
+    (git_repo / "x").mkdir()
+    (git_repo / "x" / "a.txt").write_text("in dir\n")
+    res = shadow.snapshot("s1")
+    assert res.tree and "x/a.txt" in tree_files(shadow, res.tree)
+    (git_repo / "x" / "a.txt").unlink()
+    (git_repo / "x").rmdir()
+    (git_repo / "x").write_text("file again\n")
+    res = shadow.snapshot("s1")
+    assert res.tree and "x" in tree_files(shadow, res.tree)
+
+
+def test_snapshot_big_file_where_dir_was(git_repo: Path, tmp_path: Path) -> None:
+    shadow = shadow_for(git_repo, tmp_path)
+    (git_repo / "d").mkdir()
+    (git_repo / "d" / "a.txt").write_text("a\n")
+    shadow.snapshot("s1")
+    (git_repo / "d" / "a.txt").unlink()
+    (git_repo / "d").rmdir()
+    (git_repo / "d").write_bytes(b"\0" * BIG)
+    res = shadow.snapshot("s1")
+    assert res.tree, res.note
+    assert "d" in res.skipped and not any(p.startswith("d") for p in tree_files(shadow, res.tree))
+
+
+def test_snapshot_ignores_empty_nested_repo(git_repo: Path, tmp_path: Path) -> None:
+    sh(["git", "init", "-q", str(git_repo / "sub")], git_repo)
+    res = shadow_for(git_repo, tmp_path).snapshot("s1")
+    assert res.tree, res.note
+
+
+def test_snapshot_glob_chars_in_oversized_name(git_repo: Path, tmp_path: Path) -> None:
+    (git_repo / "a[1].bin").write_bytes(b"\0" * BIG)
+    (git_repo / "a1.bin").write_text("small\n")
+    shadow = shadow_for(git_repo, tmp_path)
+    res = shadow.snapshot("s1")
+    files = tree_files(shadow, res.tree or "")
+    assert "a1.bin" in files and "a[1].bin" not in files
+
+
+def test_snapshot_recovers_from_broken_index(git_repo: Path, tmp_path: Path) -> None:
+    shadow = shadow_for(git_repo, tmp_path)
+    shadow.snapshot("s1")
+    (shadow.path / "index-s1").write_bytes(b"DIRC garbage")
+    (git_repo / "new.txt").write_text("n\n")
+    res = shadow.snapshot("s1")
+    assert res.tree, res.note
+    assert "new.txt" in tree_files(shadow, res.tree)
+
+
+def test_snapshot_clears_stale_locks(git_repo: Path, tmp_path: Path) -> None:
+    shadow = shadow_for(git_repo, tmp_path)
+    shadow.snapshot("s1")
+    old = 1_000_000_000
+    for lock in (shadow.path / "refs" / "sessions" / "s1.lock", shadow.path / "index-s1.lock"):
+        lock.write_text("")
+        os.utime(lock, (old, old))
+    (git_repo / "new.txt").write_text("n\n")
+    res = shadow.snapshot("s1")
+    assert res.tree, res.note
+    assert shadow.chain_length("s1") == 2

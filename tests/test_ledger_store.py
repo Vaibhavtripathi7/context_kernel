@@ -121,7 +121,7 @@ def test_queries(storage: StorageEngine) -> None:
     assert store.recent_session(row.repo_id, since=10**12) is None  # type: ignore[attr-defined]
     rid2 = _begin(store)
     store.set_pre(rid2, None, "timeout")
-    assert store.timeouts("s1", row.repo_id) == 1  # type: ignore[attr-defined]
+    assert store.snapshot_failures("s1", row.repo_id) == 1
 
 
 def test_persisted_entries_carry_command_id(storage: StorageEngine) -> None:
@@ -137,3 +137,19 @@ def test_persisted_entries_carry_command_id(storage: StorageEngine) -> None:
         os.close(w)
     rows = storage.conn.execute("SELECT command_id FROM log_entries").fetchall()
     assert rows and all(r[0] == 7 for r in rows)
+
+
+def test_breaker_counts_errors_and_timeouts(tmp_path: Path) -> None:
+    from context_kernel.ledger.gitutil import RepoInfo
+    storage = StorageEngine(db_path=tmp_path / "k.db")
+    storage.open()
+    storage.ensure_session("s", "claude")
+    store = LedgerStore(storage)
+    repo = RepoInfo(root=tmp_path, git_dir=tmp_path / ".git", common_dir=tmp_path / ".git",
+                    head=None, branch=None)
+    for note in ("timeout", "error: boom", None, "skipped_size:[]"):
+        rid = store.begin(session_id="s", cwd=str(tmp_path), repo=repo, command_text="x",
+                          kind="write", signature=None, ack_pid=1, ack_pid_start=None)
+        store.set_pre(rid, None, note)
+    from context_kernel.ledger.gitutil import repo_id
+    assert store.snapshot_failures("s", repo_id(tmp_path)) == 2

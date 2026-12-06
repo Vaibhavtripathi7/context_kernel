@@ -28,6 +28,7 @@ SIZE_LIMIT     = 8 * 1024 * 1024
 DIR_LIMIT      = 5_000
 LOCK_WAIT      = 0.2
 CAS_RETRIES    = 8
+STALE_LOCK     = 60.0
 _ZERO          = "0" * 40
 _SCRUBBED_ENV  = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY",
                   "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_COMMON_DIR", "GIT_NAMESPACE",
@@ -166,9 +167,40 @@ class Shadow:
             return SnapResult(tree, None, skipped)
         except GitTimeout:
             return SnapResult(None, "timeout", ())
+        except Exception:  # noqa: BLE001
+            # A private index or chain left broken by a killed run, a gc, or a
+            # path git cannot place: start this session over from a fresh
+            # seed once, rather than failing every later snapshot.
+            if not self._reset_session(session_id):
+                return SnapResult(None, "error: snapshot failed", ())
+        try:
+            with self._index(session_id, deadline) as index:
+                skipped, tree = self._hash_worktree(index, deadline)
+            self._append(session_id, tree, deadline)
+            return SnapResult(tree, None, skipped)
+        except GitTimeout:
+            return SnapResult(None, "timeout", ())
         except Exception as exc:  # noqa: BLE001
             first = (str(exc).strip().splitlines() or [type(exc).__name__])[0]
             return SnapResult(None, f"error: {first}"[:200], ())
+
+    def _reset_session(self, session_id: str) -> bool:
+        """Drop the session's private index and any lock older than a minute.
+        True when there was something to reset."""
+        name = _safe_name(session_id)
+        stale = time.time() - STALE_LOCK
+        reset = False
+        for path in (self.path / f"index-{name}", self.path / f"tip-{name}"):
+            if path.exists():
+                path.unlink(missing_ok=True)
+                reset = True
+        for lock in (self.path / f"index-{name}.lock",
+                     self.path / "refs" / "sessions" / f"{name}.lock"):
+            with contextlib.suppress(OSError):
+                if lock.stat().st_mtime < stale:
+                    lock.unlink()
+                    reset = True
+        return reset
 
     def _hash_worktree(self, index: Path, deadline: _Deadline) -> tuple[tuple[str, ...], str]:
         # Two independent scans of the worktree, side by side: untracked files,
@@ -181,6 +213,11 @@ class Shadow:
                                   ["diff-files", "--name-only", "-z"])]
             others, changed = ([os.fsdecode(p).rstrip("/") for p in f.result().split(b"\0")
                                 if p] for f in scans)
+        # A nested repository shows up as a directory; its files belong to
+        # that repo, not this one, so it is not snapshotted.
+        root = self.repo.root
+        others = [p for p in others
+                  if not ((root / p).is_dir() and not (root / p).is_symlink())]
         known = self._oversize()
         skipped = self._size_guard(index, deadline, others, changed)
         files = [p for p in skipped if not p.endswith("/")]
@@ -197,7 +234,9 @@ class Shadow:
                              *released_dirs], index=index, timeout=deadline.left())
             paths += [os.fsdecode(p) for p in out.split(b"\0") if p]
         if paths:
-            self._git(["update-index", "--add", "--remove", "-z", "--stdin"], index=index,
+            # --replace: a path may have turned from a file into a folder or back.
+            self._git(["update-index", "--add", "--remove", "--replace", "-z", "--stdin"],
+                      index=index,
                       timeout=deadline.left(),
                       input=b"\0".join(os.fsencode(p) for p in paths) + b"\0")
         tree = self._git(["write-tree"], index=index, timeout=deadline.left()).decode().strip()
@@ -265,8 +304,10 @@ class Shadow:
             self._write_exclude(current)
         drop = [p for p in current if not p.endswith("/")]
         if drop:
-            self._git(["rm", "--cached", "-f", "-q", "--ignore-unmatch",
-                       "--pathspec-from-file=-",
+            # Literal pathspecs (names may hold * or [), recursive in case the
+            # index still has a folder where a big file now stands.
+            self._git(["--literal-pathspecs", "rm", "--cached", "-r", "-f", "-q",
+                       "--ignore-unmatch", "--pathspec-from-file=-",
                        "--pathspec-file-nul"], index=index, timeout=deadline.left(),
                       input="\0".join(drop).encode())
         return tuple(current)
