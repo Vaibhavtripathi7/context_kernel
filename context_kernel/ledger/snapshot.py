@@ -124,10 +124,10 @@ class Shadow:
         wanted = f"{self.repo.common_dir / 'objects'}\n"
         if not alternates.exists() or alternates.read_text() != wanted:
             alternates.parent.mkdir(parents=True, exist_ok=True)
-            alternates.write_text(wanted)
+            _atomic_write(alternates, wanted.encode())
         attributes = info / "attributes"
         if not attributes.exists():
-            attributes.write_text("* -text -filter\n")
+            _atomic_write(attributes, b"* -text -filter\n")
         self._write_exclude(self._oversize())
 
     def _oversize(self) -> list[str]:
@@ -146,7 +146,7 @@ class Shadow:
         content = "".join(parts)
         target = self.path / "info" / "exclude"
         if not target.exists() or target.read_text() != content:
-            target.write_text(content)
+            _atomic_write(target, content.encode())
 
     # ── snapshot ────────────────────────────────────────────────────────────
     def snapshot(self, session_id: str, *, timeout: float = 1.5) -> SnapResult:
@@ -296,17 +296,14 @@ class Shadow:
         still = [p for p in known
                  if (_crowded(root / p) if p.endswith("/") else _too_big(root / p))]
         new: list[str] = []
-        per_dir: dict[str, int] = {}
         for path in others:
-            parent = path.rsplit("/", 1)[0] if "/" in path else ""
-            per_dir[parent] = per_dir.get(parent, 0) + 1
             if path not in still and _too_big(root / path):
                 new.append(path)
-        new += [d + "/" for d, count in per_dir.items() if d and count > DIR_LIMIT]
+        new += [d + "/" for d in _crowded_folders(others)]
         indexed = [p for p in changed if p not in still and _too_big(root / p)]
         current = still + [p for p in new + indexed if p not in still]
         if current != known:
-            (self.path / "ack-oversize").write_bytes("\0".join(current).encode())
+            _atomic_write(self.path / "ack-oversize", "\0".join(current).encode())
             self._write_exclude(current)
         drop = [p for p in current if not p.endswith("/")]
         if drop:
@@ -335,7 +332,7 @@ class Shadow:
                 self._git(["update-ref", ref, commit, tip[0] if tip else _ZERO],
                           timeout=deadline.left())
                 with contextlib.suppress(OSError):
-                    cache.write_text(f"{commit} {tree}")
+                    _atomic_write(cache, f"{commit} {tree}".encode())
                 return
             except GitTimeout:
                 raise
@@ -464,14 +461,52 @@ class Shadow:
                    env=env).stdout.decode().strip()
 
 
+def _crowded_folders(untracked: list[str]) -> list[str]:
+    """Folders holding more than DIR_LIMIT untracked files, counted through
+    subfolders. Deepest first: a crowded subfolder is left out on its own, and
+    its files no longer count toward the folders above it."""
+    counts: dict[str, int] = {}
+    for path in untracked:
+        parts = path.split("/")[:-1]
+        for depth in range(1, len(parts) + 1):
+            folder = "/".join(parts[:depth])
+            counts[folder] = counts.get(folder, 0) + 1
+    crowded: list[str] = []
+    for folder in sorted(counts, key=lambda f: -f.count("/")):
+        if counts[folder] > DIR_LIMIT:
+            crowded.append(folder)
+            excess = counts[folder]
+            parts = folder.split("/")
+            for depth in range(1, len(parts)):
+                counts["/".join(parts[:depth])] -= excess
+    return [f for f in crowded if not any(f.startswith(c + "/") for c in crowded)]
+
+
 def _crowded(folder: Path) -> bool:
-    """Whether a folder still holds more than DIR_LIMIT files directly. Its
-    files are excluded from git's scan while it is listed, so count on disk."""
+    """Whether a listed folder still holds more than DIR_LIMIT files, through
+    subfolders. Its files are excluded from git's scan while it is listed, so
+    count on disk, and stop as soon as the answer is known."""
+    seen = 0
     try:
-        with os.scandir(folder) as entries:
-            return sum(1 for e in entries if not e.is_dir(follow_symlinks=False)) > DIR_LIMIT
+        for _, _, files in os.walk(folder):
+            seen += len(files)
+            if seen > DIR_LIMIT:
+                return True
     except OSError:
         return False
+    return False
+
+
+def _atomic_write(path: Path, data: bytes) -> None:
+    """Write through a temp file and a rename, so another process reads the
+    old content or the new, never half of each, and a failed write leaves the
+    old content."""
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
+    try:
+        tmp.write_bytes(data)
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def _too_big(path: Path) -> bool:

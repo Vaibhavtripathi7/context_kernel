@@ -321,3 +321,45 @@ def test_snapshot_error_keeps_git_message(git_repo: Path, tmp_path: Path,
     monkeypatch.setattr(shadow, "_reset_session", lambda _sid: False)
     res = shadow.snapshot("fresh")
     assert res.tree is None and res.note == "error: fatal: something specific"
+
+
+def test_size_guard_counts_through_subfolders(git_repo: Path, tmp_path: Path,
+                                              monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(snapmod, "DIR_LIMIT", 3)
+    for rel in ("dump/a/0.txt", "dump/a/1.txt", "dump/b/0.txt", "dump/b/1.txt", "dump/c/0.txt"):
+        (git_repo / rel).parent.mkdir(parents=True, exist_ok=True)
+        (git_repo / rel).write_text("x")
+    shadow = shadow_for(git_repo, tmp_path)
+    res = shadow.snapshot("s1")
+    assert "dump/" in res.skipped
+    assert not any(p.startswith("dump/") for p in tree_files(shadow, res.tree or ""))
+    assert "dump/" in shadow.snapshot("s1").skipped  # stays listed: still crowded on disk
+
+
+def test_size_guard_excludes_only_the_crowded_subfolder(git_repo: Path, tmp_path: Path,
+                                                        monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(snapmod, "DIR_LIMIT", 3)
+    for i in range(4):
+        (git_repo / "deep" / "x").mkdir(parents=True, exist_ok=True)
+        (git_repo / "deep" / "x" / f"{i}.txt").write_text("x")
+    (git_repo / "deep" / "y.txt").write_text("keep me\n")
+    shadow = shadow_for(git_repo, tmp_path)
+    res = shadow.snapshot("s1")
+    assert res.skipped == ("deep/x/",)
+    assert "deep/y.txt" in tree_files(shadow, res.tree or "")
+
+
+def test_shared_files_survive_a_failed_write(git_repo: Path, tmp_path: Path,
+                                             monkeypatch: pytest.MonkeyPatch) -> None:
+    shadow = shadow_for(git_repo, tmp_path)
+    shadow.snapshot("s1")
+    exclude = shadow.path / "info" / "exclude"
+    before = exclude.read_text()
+    (git_repo / "big.bin").write_bytes(b"\0" * BIG)
+
+    def crash(*_: object) -> None:
+        raise OSError("disk full")
+    monkeypatch.setattr(snapmod.os, "replace", crash)
+    shadow.snapshot("s1")
+    assert exclude.read_text() == before
+    assert not list((shadow.path / "info").glob("*.tmp"))
