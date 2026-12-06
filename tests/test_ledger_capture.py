@@ -59,7 +59,7 @@ def test_exec_records_pytest_outcome_through_tail(git_repo: Path, tmp_path: Path
     assert row["kind"] == "test"
     assert row["outcome"] == "fail" and row["outcome_source"] == "summary"
     assert (row["tests_passed"], row["tests_failed"]) == (1, 1)
-    assert row["signature"].endswith("-m pytest")  # -p no:* is dropped
+    assert row["signature"] == "pytest"  # runner and -p no:* are dropped
 
 
 def test_exec_redacts_at_write(git_repo: Path, tmp_path: Path) -> None:
