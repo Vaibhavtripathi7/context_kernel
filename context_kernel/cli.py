@@ -79,7 +79,7 @@ def main() -> None:
 @click.option(
     "--db",
     default=None,
-    type=click.Path(path_type=Path),
+    type=click.Path(path_type=Path, resolve_path=True),
     help="Path to the ACK SQLite database.",
 )
 @click.option(
@@ -166,7 +166,7 @@ def _exec_or_die(path: str, argv: list[str]) -> NoReturn:
 )
 @click.option("--session", "session_id", default=None, metavar="ID",
               help="Archive under this session id.")
-@click.option("--db", default=None, type=click.Path(path_type=Path),
+@click.option("--db", default=None, type=click.Path(path_type=Path, resolve_path=True),
               help="Path to the ACK SQLite database.")
 def cmd_exec(
     command:       tuple[str, ...],
@@ -315,7 +315,7 @@ def _first_handles(storage: StorageEngine, ids: list[int]) -> dict[int, int]:
               help="Every session that ran commands in this repo.")
 @click.option("--failed", is_flag=True, help="Only failed tests and non-zero exits.")
 @click.option("--json", "as_json", is_flag=True, help="Print the rows as JSON.")
-@click.option("--db", default=None, type=click.Path(path_type=Path),
+@click.option("--db", default=None, type=click.Path(path_type=Path, resolve_path=True),
               help="Path to the ACK SQLite database.")
 def cmd_log(session_id: str | None, all_sessions: bool, failed: bool, as_json: bool,
             db: Path | None) -> None:
@@ -364,7 +364,7 @@ def _ledger_db(db: Path | None) -> Path:
 @click.option("--dry-run", is_flag=True, help="Show what would change; change nothing.")
 @click.option("--force", is_flag=True, help="Restore across a branch switch.")
 @click.option("--any-session", is_flag=True, help="Look in every session in this repo.")
-@click.option("--db", default=None, type=click.Path(path_type=Path),
+@click.option("--db", default=None, type=click.Path(path_type=Path, resolve_path=True),
               help="Path to the ACK SQLite database.")
 def cmd_restore(command_id: int | None, last_green: bool, undo: bool, dry_run: bool,
                 force: bool, any_session: bool, db: Path | None) -> None:
@@ -419,7 +419,7 @@ def cmd_restore(command_id: int | None, last_green: bool, undo: bool, dry_run: b
 @main.command(name="gc")
 @click.option("--quiet", is_flag=True, help="Print nothing.")
 @click.option("--keep-days", default=14, show_default=True, help="Keep snapshots this long.")
-@click.option("--db", default=None, type=click.Path(path_type=Path),
+@click.option("--db", default=None, type=click.Path(path_type=Path, resolve_path=True),
               help="Path to the ACK SQLite database.")
 def cmd_gc(quiet: bool, keep_days: int, db: Path | None) -> None:
     """Delete snapshots older than --keep-days. The command log is kept."""
@@ -485,7 +485,7 @@ def _post_receipt(pr: str, body: str) -> str:
 @click.option("--pr", is_flag=False, flag_value="current", default=None, metavar="[N]",
               help="Post to the PR (asks first).")
 @click.option("--yes", is_flag=True, help="Post without asking.")
-@click.option("--db", default=None, type=click.Path(path_type=Path),
+@click.option("--db", default=None, type=click.Path(path_type=Path, resolve_path=True),
               help="Path to the ACK SQLite database.")
 def cmd_receipt(as_json: bool, base: str | None, head: str, session: str | None,
                 since: str | None, verify: bool, pr: str | None, yes: bool,
@@ -554,7 +554,7 @@ def cmd_receipt(as_json: bool, base: str | None, head: str, session: str | None,
 @click.option(
     "--db",
     default=None,
-    type=click.Path(path_type=Path),
+    type=click.Path(path_type=Path, resolve_path=True),
     help="Path to the ACK SQLite database.",
 )
 def cmd_search(
@@ -619,7 +619,7 @@ def cmd_search(
 @click.option(
     "--db",
     default=None,
-    type=click.Path(path_type=Path),
+    type=click.Path(path_type=Path, resolve_path=True),
     help="Path to the ACK SQLite database.",
 )
 def cmd_recall(
@@ -694,7 +694,7 @@ def cmd_toc(file: Path) -> None:
 @click.option(
     "--db",
     default=None,
-    type=click.Path(path_type=Path),
+    type=click.Path(path_type=Path, resolve_path=True),
     help="Path to the ACK SQLite database.",
 )
 def cmd_sessions(limit: int, db: Path | None) -> None:

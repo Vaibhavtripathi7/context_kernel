@@ -123,3 +123,14 @@ def test_runs_git_stash() -> None:
     assert runs_git_stash("cd x && git stash push -m wip")
     assert not runs_git_stash("git restore .")
     assert not runs_git_stash("echo stash")
+
+
+@pytest.mark.integration
+def test_relative_db_path_still_snapshots(git_repo: Path) -> None:
+    from tests.conftest import run_ack
+    wip(git_repo)
+    res = run_ack(["exec", "--session", "rel", "--db", "../ack-data/k.db", "--",
+                   "git", "restore", "app.py"], git_repo)
+    assert res.returncode == 0, res.stderr
+    assert "discarded uncommitted work" in res.stdout + res.stderr
+    assert not (git_repo.parent / "ack-data" / "ack-data").exists()
