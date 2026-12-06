@@ -391,6 +391,20 @@ class Shadow:
         finally:
             index.unlink(missing_ok=True)
 
+    def tree_entries(self, tree: str) -> dict[str, str]:
+        """path -> object id for every blob (files and symlinks) in a tree."""
+        found = {}
+        for raw in self._git(["ls-tree", "-r", "-z", tree]).split(b"\0"):
+            if raw:
+                meta, path = raw.split(b"\t", 1)
+                _, kind, oid = meta.decode().split()
+                if kind == "blob":
+                    found[os.fsdecode(path)] = oid
+        return found
+
+    def blob_bytes(self, oid: str) -> bytes:
+        return self._git(["cat-file", "blob", oid])
+
     def blob_of(self, tree: str, path: str) -> str | None:
         out = git(["rev-parse", "-q", "--verify", f"{tree}:{path}"], cwd=self.repo.root,
                   env=self._env(), check=False)
