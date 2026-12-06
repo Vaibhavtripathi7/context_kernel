@@ -228,10 +228,10 @@ mixed (a later run on the same code failed), no passing run, or unknown. It
 holds command lines and counts, never output, and redacts tokens and home
 paths. `ack receipt --pr` shows the comment and asks before posting it.
 
-An early three-task probe of whether restore helps an agent recover is in
-`scripts/eval_restore/`. In it, agents fixed breakages by hand or with
-`git restore` and never ran `ack restore`, so treat restore as a safety net,
-not a measured speedup.
+Whether restore helps an agent recover is measured in `scripts/eval_restore/`:
+15 tasks, each breaking uncommitted work with a bad Bash command. Both arms
+passed all 15 in a median of 3 turns. Agents mostly fixed things by hand,
+and one restored, so treat restore as a safety net, not a measured speedup.
 
 ## Command reference
 
