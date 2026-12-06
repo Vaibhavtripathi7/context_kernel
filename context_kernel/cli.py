@@ -5,9 +5,11 @@ import contextlib
 import json
 import os
 import shlex
+import subprocess
 import sys
 import time
 from collections.abc import Callable
+from datetime import datetime
 from pathlib import Path
 from typing import NoReturn
 
@@ -19,8 +21,9 @@ from .core.orchestrator import Orchestrator, OrchestratorConfig, OrchestratorSta
 from .ledger.capture import CommandCapture, find_root
 from .ledger.commands import extract_command
 from .ledger.gc import collect
-from .ledger.gitutil import repo_id, repo_info
+from .ledger.gitutil import GitError, git, repo_id, repo_info
 from .ledger.logview import render_log
+from .ledger.receipt import build_receipt, load_suites, render_json, render_markdown
 from .ledger.restore import RestoreRefused, find_target, render_note, restore, undo_last
 from .ledger.session import WORKTREE_AGENT
 from .ledger.snapshot import Shadow
@@ -429,6 +432,105 @@ def cmd_gc(quiet: bool, keep_days: int, db: Path | None) -> None:
         click.echo(f"ack gc: {counts['expired']} expired, {counts['capped']} over the size cap, "
                    f"{counts['shadows']} repos checked"
                    + (f", {counts['errors']} errors" if counts["errors"] else ""))
+
+
+def _default_base(root: Path) -> str | None:
+    """Where this branch left the default branch: merge-base with origin/HEAD,
+    else main, else master. None when HEAD has not left it."""
+    head = git(["rev-parse", "HEAD"], cwd=root, check=False).stdout.decode().strip()
+    for ref in ("origin/HEAD", "main", "master"):
+        out = git(["merge-base", "HEAD", ref], cwd=root, check=False)
+        base = out.stdout.decode().strip()
+        if out.returncode == 0 and base:
+            return None if base == head else base
+    return None
+
+
+def _gh(args: list[str], body: str | None = None) -> str:
+    try:
+        done = subprocess.run(["gh", *args], input=body, capture_output=True, text=True,  # noqa: S607
+                              timeout=60)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise click.ClickException(f"gh did not run: {exc}") from None
+    if done.returncode != 0:
+        first = (done.stderr.strip().splitlines() or ["no message"])[0]
+        raise click.ClickException(f"gh {args[0]} failed: {first}")
+    return done.stdout
+
+
+def _post_receipt(pr: str, body: str) -> str:
+    """Update the PR's existing receipt comment, or add one."""
+    if pr == "current":
+        pr = _gh(["pr", "view", "--json", "number", "-q", ".number"]).strip()
+    comments = json.loads(_gh(["api", f"repos/{{owner}}/{{repo}}/issues/{pr}/comments",
+                               "--paginate"]) or "[]")
+    for comment in comments if isinstance(comments, list) else []:
+        if "<!-- ack-receipt:v1" in str(comment.get("body", "")):
+            _gh(["api", "-X", "PATCH", f"repos/{{owner}}/{{repo}}/issues/comments/"
+                 f"{comment['id']}", "-F", "body=@-"], body)
+            return f"updated the receipt comment on PR #{pr}"
+    _gh(["pr", "comment", pr, "--body-file", "-"], body)
+    return f"added a receipt comment to PR #{pr}"
+
+
+@main.command(name="receipt")
+@click.option("--json", "as_json", is_flag=True, help="Print JSON instead of Markdown.")
+@click.option("--base", default=None, help="Base ref (default: merge-base with main).")
+@click.option("--head", default="HEAD", show_default=True, help="Commit to judge.")
+@click.option("--session", default=None, help="Only this session's commands.")
+@click.option("--since", default=None, help="Only commands since this ISO time.")
+@click.option("--verify", is_flag=True, help="Recheck each session's hash chain.")
+@click.option("--pr", is_flag=False, flag_value="current", default=None, metavar="[N]",
+              help="Post to the PR (asks first).")
+@click.option("--yes", is_flag=True, help="Post without asking.")
+@click.option("--db", default=None, type=click.Path(path_type=Path),
+              help="Path to the ACK SQLite database.")
+def cmd_receipt(as_json: bool, base: str | None, head: str, session: str | None,
+                since: str | None, verify: bool, pr: str | None, yes: bool,
+                db: Path | None) -> None:
+    """Say whether the code at HEAD is the code the agent's tests passed on."""
+    def refuse(message: str) -> NoReturn:
+        click.echo(f"ack: {message}", err=True)
+        sys.exit(1)
+
+    repo = repo_info(Path.cwd())
+    if repo is None:
+        refuse("not inside a git repository")
+    since_ts = None
+    if since:
+        try:
+            since_ts = datetime.fromisoformat(since).timestamp()
+        except ValueError:
+            refuse(f"--since wants an ISO time like 2026-12-06T14:00, not {since!r}")
+    db_path = _ledger_db(db)
+    storage = StorageEngine(db_path=db_path)
+    with storage:
+        store = LedgerStore(storage)
+        try:
+            receipt = build_receipt(
+                store, Shadow(db_path.parent, repo), repo,
+                base=base if base else (None if session or since else _default_base(repo.root)),
+                head=head, session=session, since=since_ts, suites=load_suites(repo.root))
+        except GitError as exc:
+            refuse(str(exc).strip().splitlines()[0] if str(exc).strip() else "git failed")
+    if verify:
+        if not receipt.chain:
+            click.echo("no recorded commands in scope")
+        for sid, chain in receipt.chain.items():
+            state = "ok" if chain["ok"] else "BROKEN"
+            click.echo(f"{sid}: {state}, {chain['rows']} rows, head {str(chain['head'])[:12]}")
+        sys.exit(0 if all(c["ok"] for c in receipt.chain.values()) else 1)
+    body = render_json(receipt) if as_json else render_markdown(receipt)
+    click.echo(body)
+    if pr is None:
+        return
+    target = "this branch's PR" if pr == "current" else f"PR #{pr}"
+    if not yes and not click.confirm(f"Post this to {target}?", default=False):
+        sys.exit(1)
+    try:
+        click.echo(f"ack: {_post_receipt(pr, render_markdown(receipt))}")
+    except click.ClickException as exc:
+        refuse(exc.message)
 
 
 @main.command(name="search")

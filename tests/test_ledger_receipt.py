@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 from pathlib import Path
 
 import pytest
@@ -18,7 +19,7 @@ from context_kernel.ledger.receipt import (
 from context_kernel.ledger.snapshot import Shadow
 from context_kernel.ledger.store import LedgerStore
 from context_kernel.memory.storage import StorageEngine
-from tests.conftest import sh
+from tests.conftest import run_ack, sh
 
 PASS = b"== 3 passed in 0.1s =="
 FAIL = b"== 1 failed, 2 passed in 0.1s =="
@@ -28,7 +29,9 @@ TOKEN = "ghp_" + "a1B2" * 9
 class Env:
     def __init__(self, repo: Path, tmp_path: Path) -> None:
         self.repo, self.tmp = repo, tmp_path
-        self.storage = StorageEngine(db_path=tmp_path / "k.db")
+        # The database sits in the data dir, as it does for `ack exec`.
+        self.db = tmp_path / "data" / "k.db"
+        self.storage = StorageEngine(db_path=self.db)
         self.storage.open()
         self.store = LedgerStore(self.storage)
 
@@ -183,3 +186,100 @@ def test_chain_reported(env: Env) -> None:
     env.run("pytest", PASS)
     r = env.receipt(base=None)
     assert r.chain["s1"]["ok"] is True and r.chain["s1"]["rows"] == 1
+
+
+# ── ack receipt (task 17) ──────────────────────────────────────────────────
+
+FAKE_GH = """#!/bin/sh
+printf '%s\\n' "$*" >> "$GH_LOG"
+case "$*" in
+  "api repos/{owner}/{repo}/issues/7/comments"*) printf '%s' "$GH_COMMENTS" ;;
+  *) cat > /dev/null ;;
+esac
+"""
+
+
+def fake_gh(tmp_path: Path, comments: str = "[]") -> dict[str, str]:
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "gh").write_text(FAKE_GH)
+    (bin_dir / "gh").chmod(0o755)
+    import os
+    return {"PATH": f"{bin_dir}:{os.environ['PATH']}", "GH_LOG": str(tmp_path / "gh.log"),
+            "GH_COMMENTS": comments}
+
+
+def gh_calls(tmp_path: Path) -> list[str]:
+    log = tmp_path / "gh.log"
+    return log.read_text().splitlines() if log.exists() else []
+
+
+@pytest.mark.integration
+def test_cli_receipt_markdown(env: Env) -> None:
+    (env.repo / "app.py").write_text("v2\n")
+    env.run("pytest", PASS)
+    commit(env.repo)
+    res = run_ack(["receipt", "--db", str(env.db)], env.repo)
+    assert res.returncode == 0, res.stderr
+    assert "**Tested as committed:**" in res.stdout
+    assert decode_block(res.stdout)["verdict"] == "tested_as_committed"  # type: ignore[index]
+    data = json.loads(run_ack(["receipt", "--json", "--db", str(env.db)], env.repo).stdout)
+    assert data["verdict"] == "tested_as_committed" and data["commands"] == 1
+
+
+@pytest.mark.integration
+def test_cli_receipt_verify_detects_tamper(env: Env) -> None:
+    env.run("pytest", PASS)
+    env.run("ls")
+    ok = run_ack(["receipt", "--verify", "--db", str(env.db)], env.repo)
+    assert ok.returncode == 0 and "s1: ok, 2 rows" in ok.stdout
+    con = sqlite3.connect(env.db)
+    con.execute("UPDATE commands SET command_text = 'pytest -k nothing' WHERE seq = 1")
+    con.commit()
+    bad = run_ack(["receipt", "--verify", "--db", str(env.db)], env.repo)
+    assert bad.returncode == 1 and "s1: BROKEN" in bad.stdout
+
+
+@pytest.mark.integration
+def test_cli_receipt_pr_requires_confirmation(env: Env, tmp_path: Path) -> None:
+    env.run("pytest", PASS)
+    res = run_ack(["receipt", "--pr", "7", "--db", str(env.db)], env.repo, input="n\n",
+                  env=fake_gh(tmp_path))
+    assert "Post this to PR #7?" in res.stdout
+    assert "ACK receipt" in res.stdout
+    assert not any(c.startswith(("pr comment", "api -X PATCH")) for c in gh_calls(tmp_path))
+    assert res.returncode == 1
+
+
+@pytest.mark.integration
+def test_cli_receipt_pr_creates_comment(env: Env, tmp_path: Path) -> None:
+    env.run("pytest", PASS)
+    res = run_ack(["receipt", "--pr", "7", "--yes", "--db", str(env.db)], env.repo,
+                  env=fake_gh(tmp_path))
+    assert res.returncode == 0, res.stderr
+    assert "pr comment 7 --body-file -" in gh_calls(tmp_path)
+
+
+@pytest.mark.integration
+def test_cli_receipt_pr_updates_existing_comment(env: Env, tmp_path: Path) -> None:
+    env.run("pytest", PASS)
+    existing = json.dumps([{"id": 11, "body": "hello"},
+                           {"id": 42, "body": "old\n<!-- ack-receipt:v1 e30= -->"}])
+    res = run_ack(["receipt", "--pr", "7", "--yes", "--db", str(env.db)], env.repo,
+                  env=fake_gh(tmp_path, existing))
+    assert res.returncode == 0, res.stderr
+    calls = gh_calls(tmp_path)
+    assert any(c.startswith("api -X PATCH repos/{owner}/{repo}/issues/comments/42") for c in calls)
+    assert not any(c.startswith("pr comment") for c in calls)
+
+
+@pytest.mark.integration
+def test_cli_receipt_pr_gh_failing(env: Env, tmp_path: Path) -> None:
+    env.run("pytest", PASS)
+    gh_env = fake_gh(tmp_path)
+    (tmp_path / "bin" / "gh").write_text("#!/bin/sh\necho 'HTTP 401: Bad credentials' >&2\n"
+                                         "exit 1\n")
+    res = run_ack(["receipt", "--pr", "7", "--yes", "--db", str(env.db)], env.repo,
+                  env=gh_env)
+    assert res.returncode == 1
+    assert res.stderr.startswith("ack: ") and "401" in res.stderr
