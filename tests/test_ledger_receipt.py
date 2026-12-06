@@ -283,3 +283,10 @@ def test_cli_receipt_pr_gh_failing(env: Env, tmp_path: Path) -> None:
                   env=gh_env)
     assert res.returncode == 1
     assert res.stderr.startswith("ack: ") and "401" in res.stderr
+
+
+def test_mixed_despite_untracked_artifact(env: Env) -> None:
+    env.run("pytest", PASS)
+    (env.repo / ".coverage").write_text("artifact from the run\n")
+    env.run("pytest", FAIL, exit_code=1)
+    assert env.receipt(base=None).verdict == "mixed"

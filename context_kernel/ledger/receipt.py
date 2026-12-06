@@ -227,8 +227,12 @@ def build_receipt(
         if changed:
             receipt.verdict = "changed_after_pass"
             receipt.changed_after = changed
-        elif any(r.kind == "test" and r.outcome == "fail" and r.pre_tree == green.pre_tree
-                 and r.started_at > green.started_at for r in rows):
+        elif any(not _differences(shadow, repo, head_entries,
+                                  _entries(shadow, r.pre_tree or "", cache), _skipped(r))
+                 for r in rows if r.kind == "test" and r.outcome == "fail" and r.pre_tree
+                 and r.started_at > green.started_at):
+            # A later failure on the same code, compared by content like the
+            # pass was: a stray artifact or line ending does not hide it.
             receipt.verdict = "mixed"
         else:
             receipt.verdict = "tested_as_committed"
