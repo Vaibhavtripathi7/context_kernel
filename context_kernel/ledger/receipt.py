@@ -65,24 +65,31 @@ def load_suites(repo_root: Path) -> list[str]:
         text = path.read_text()
     except OSError:
         return []
+    try:
+        suites = _toml_suites(text)
+    except (ValueError, SyntaxError):
+        return []
+    return [str(s) for s in suites] if isinstance(suites, list) else []
+
+
+def _toml_suites(text: str) -> object:
     if sys.version_info >= (3, 11):
         import tomllib
-        try:
-            suites = tomllib.loads(text).get("receipt", {}).get("suites", [])
-        except tomllib.TOMLDecodeError:
-            return []
-    else:  # pragma: no cover - only on 3.10
-        suites, section = [], ""
-        for line in text.splitlines():
-            line = line.split("#", 1)[0].strip()
-            if line.startswith("["):
-                section = line.strip("[] ")
-            elif section == "receipt" and line.startswith("suites") and "=" in line:
-                try:
-                    suites = ast.literal_eval(line.split("=", 1)[1].strip())
-                except (ValueError, SyntaxError):
-                    return []
-    return [str(s) for s in suites] if isinstance(suites, list) else []
+        return tomllib.loads(text).get("receipt", {}).get("suites", [])
+    return _suites_line(text)
+
+
+def _suites_line(text: str) -> object:
+    """Python 3.10 has no tomllib: read the one-line `suites = [...]` under
+    `[receipt]`, which is all load_suites needs."""
+    section = ""
+    for line in text.splitlines():
+        line = line.split("#", 1)[0].strip()
+        if line.startswith("["):
+            section = line.strip("[] ")
+        elif section == "receipt" and line.startswith("suites") and "=" in line:
+            return ast.literal_eval(line.split("=", 1)[1].strip())
+    return []
 
 
 def _user_git(repo: RepoInfo, args: list[str], data: bytes | None = None) -> str:

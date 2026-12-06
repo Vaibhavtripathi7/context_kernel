@@ -12,6 +12,7 @@ from context_kernel.ledger.capture import CommandCapture
 from context_kernel.ledger.gitutil import RepoInfo, repo_info
 from context_kernel.ledger.receipt import (
     Receipt,
+    _suites_line,
     build_receipt,
     load_suites,
     render_json,
@@ -346,3 +347,19 @@ def test_receipt_shows_a_smaller_run_than_usual(env: Env) -> None:
 def test_receipt_quiet_when_run_is_the_largest(env: Env) -> None:
     env.run("pytest", PASS)
     assert "largest run" not in render_markdown(env.receipt(base=None))
+
+
+@pytest.mark.parametrize(("text", "suites"), [
+    ('[receipt]\nsuites = ["pytest tests/test_a.py", "make test"]\n',
+     ["pytest tests/test_a.py", "make test"]),
+    ('[other]\nsuites = ["no"]\n[receipt]  # full runs\nsuites = ["tox"]  # all envs\n',
+     ["tox"]),
+    ("[receipt]\n", []),
+])
+def test_python310_suites_reader(text: str, suites: list[str]) -> None:
+    assert _suites_line(text) == suites
+
+
+def test_python310_suites_reader_rejects_garbage() -> None:
+    with pytest.raises((ValueError, SyntaxError)):
+        _suites_line("[receipt]\nsuites = [unclosed\n")
