@@ -160,7 +160,7 @@ def restore(
     label: str = "ack restore",
     skipped: list[str] | None = None,
 ) -> RestoreResult:
-    if os.environ.get("ACK_LEDGER_RESTORE") == "0":
+    if os.environ.get("ACK_LEDGER_RESTORE") == "0" and label != "ack restore --undo":
         raise RestoreRefused("restore is disabled (ACK_LEDGER_RESTORE=0)")
     with _locked(shadow):
         _check_state(repo, target, force)

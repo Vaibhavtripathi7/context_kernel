@@ -426,3 +426,16 @@ def test_restore_keeps_files_the_target_skipped_for_size(git_repo: Path, tmp_pat
     result = do_restore(store, git_repo, shadow, green)
     assert (git_repo / "data.bin").read_bytes() == b"small now\n"
     assert "data.bin" in result.skipped and "data.bin" not in result.deleted
+
+
+def test_undo_works_when_restore_is_disabled(git_repo: Path, tmp_path: Path, store: LedgerStore,
+                                            monkeypatch: pytest.MonkeyPatch) -> None:
+    shadow = shadow_of(git_repo, tmp_path)
+    green = record(store, git_repo, shadow)
+    (git_repo / "app.py").write_text("newer work\n")
+    do_restore(store, git_repo, shadow, green)
+    monkeypatch.setenv("ACK_LEDGER_RESTORE", "0")
+    with pytest.raises(RestoreRefused, match="disabled"):
+        do_restore(store, git_repo, shadow, green)
+    undo_last(store, shadow, info(git_repo), "s")
+    assert (git_repo / "app.py").read_text() == "newer work\n"
