@@ -24,6 +24,22 @@ _HASHED = (
 )
 
 
+def skipped_paths(row: CommandRow | None) -> list[str]:
+    """Paths (folders end in /) the row's snapshot left out for size."""
+    note = (row.snapshot_note if row else None) or ""
+    if not note.startswith("skipped_size:"):
+        return []
+    try:
+        return [str(p) for p in json.loads(note.split(":", 1)[1])]
+    except ValueError:
+        return []
+
+
+def covered(path: str, skipped: list[str]) -> bool:
+    """Whether a snapshot that skipped these paths holds this one."""
+    return not any(path == s or (s.endswith("/") and path.startswith(s)) for s in skipped)
+
+
 @dataclass
 class CommandRow:
     id:              int

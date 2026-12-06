@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import contextlib
 import fcntl
+import json
 import os
 import time
 from collections.abc import Iterator
@@ -21,7 +22,7 @@ from pathlib import Path
 from ..text import short_command
 from .gitutil import GitError, RepoInfo, git
 from .snapshot import Shadow
-from .store import CommandRow, LedgerStore
+from .store import CommandRow, LedgerStore, covered, skipped_paths
 
 LOCK_TIMEOUT = 2.0
 _IN_PROGRESS = {
@@ -157,6 +158,7 @@ def restore(
     dry_run: bool,
     force: bool,
     label: str = "ack restore",
+    skipped: list[str] | None = None,
 ) -> RestoreResult:
     if os.environ.get("ACK_LEDGER_RESTORE") == "0":
         raise RestoreRefused("restore is disabled (ACK_LEDGER_RESTORE=0)")
@@ -175,9 +177,15 @@ def restore(
             raise RestoreRefused(f"the snapshot is incomplete, these files are gone from it: "
                                  f"{shown}")
         result = RestoreResult(target=target, target_tree=target_tree, undo_tree=undo.tree)
+        # Files the target snapshot left out for size are absent from it, not
+        # deleted: never remove them.
+        keep = skipped_paths(target) if skipped is None else skipped
         for change in changes:
             if change.status == "D":
-                result.deleted.append(change.path)
+                if covered(change.path, keep):
+                    result.deleted.append(change.path)
+                else:
+                    result.skipped.append(change.path)
             elif change.status == "A":
                 # A folder here may only hold paths this restore deletes; that
                 # is checked again after the deletions.
@@ -197,7 +205,8 @@ def restore(
         row_id = store.begin(session_id=session_id, cwd=str(repo.root), repo=repo,
                              command_text=label, kind="ack", signature=None,
                              ack_pid=os.getpid(), ack_pid_start=None)
-        store.set_pre(row_id, undo.tree, None)
+        store.set_pre(row_id, undo.tree,
+                      "skipped_size:" + json.dumps(list(undo.skipped)) if undo.skipped else None)
         result.row_id = row_id
         try:
             for rel in result.deleted:
@@ -262,7 +271,8 @@ def undo_last(store: LedgerStore, shadow: Shadow, repo: RepoInfo, session_id: st
         if row.kind == "ack" and row.command_text.startswith("ack restore") and row.pre_tree:
             return restore(store=store, shadow=shadow, repo=repo, session_id=session_id,
                            target_tree=row.pre_tree, target=None, dry_run=dry_run,
-                           force=True, label="ack restore --undo")
+                           force=True, label="ack restore --undo",
+                           skipped=skipped_paths(row))
     raise RestoreRefused("there is no restore to undo in this session")
 
 

@@ -405,3 +405,24 @@ def test_restore_across_file_dir_swap_is_undoable(git_repo: Path, tmp_path: Path
     assert (git_repo / "x" / "a.txt").read_text() == "old dir\n"
     undo_last(store, shadow, info(git_repo), "s")
     assert (git_repo / "x").read_text() == "user work\n"
+
+
+def test_restore_keeps_files_the_target_skipped_for_size(git_repo: Path, tmp_path: Path,
+                                                        store: LedgerStore) -> None:
+    from context_kernel.ledger.capture import _note
+    from context_kernel.ledger.snapshot import SIZE_LIMIT
+    shadow = shadow_of(git_repo, tmp_path)
+    (git_repo / "data.bin").write_bytes(b"\0" * (SIZE_LIMIT + 1))
+    rid = store.begin(session_id="s", cwd=str(git_repo), repo=info(git_repo),
+                      command_text="pytest", kind="test", signature="pytest", ack_pid=1,
+                      ack_pid_start=None)
+    res = shadow.snapshot("s")
+    assert "data.bin" in res.skipped
+    store.set_pre(rid, res.tree, _note(res))
+    green = store.finish(rid, exit_code=0, status="done", outcome="pass", tests_passed=1,
+                         tests_failed=0, outcome_source="summary", post_tree=None,
+                         files_changed=None, note=None)
+    (git_repo / "data.bin").write_bytes(b"small now\n")
+    result = do_restore(store, git_repo, shadow, green)
+    assert (git_repo / "data.bin").read_bytes() == b"small now\n"
+    assert "data.bin" in result.skipped and "data.bin" not in result.deleted

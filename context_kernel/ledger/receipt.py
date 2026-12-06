@@ -24,7 +24,7 @@ from .commands import is_full_run
 from .gitutil import RepoInfo, git, repo_id
 from .redact import redact_export
 from .snapshot import Shadow
-from .store import CommandRow, LedgerStore
+from .store import CommandRow, LedgerStore, covered, skipped_paths
 
 Verdict = Literal["tested_as_committed", "changed_after_pass", "mixed", "no_pass", "unknown"]
 
@@ -99,26 +99,12 @@ def _entries(shadow: Shadow, tree: str, cache: dict[str, dict[str, str]]) -> dic
     return cache[tree]
 
 
-def _skipped(row: CommandRow) -> list[str]:
-    note = row.snapshot_note or ""
-    if not note.startswith("skipped_size:"):
-        return []
-    try:
-        return [str(p) for p in json.loads(note.split(":", 1)[1])]
-    except ValueError:
-        return []
-
-
-def _covered(path: str, skipped: list[str]) -> bool:
-    return not any(path == s or (s.endswith("/") and path.startswith(s)) for s in skipped)
-
-
 def _differences(shadow: Shadow, repo: RepoInfo, head: dict[str, str], green: dict[str, str],
                  skipped: list[str]) -> list[str]:
     """Paths of the head commit whose content the green snapshot did not have.
     A blob mismatch is checked again after normalising the snapshot's bytes with
     the repo's own attributes, which absorbs line-ending conversion."""
-    differ = [p for p, oid in head.items() if _covered(p, skipped) and green.get(p) != oid]
+    differ = [p for p, oid in head.items() if covered(p, skipped) and green.get(p) != oid]
     if len(differ) > NORMALISE_LIMIT:
         return sorted(differ)
     still = []
@@ -185,7 +171,8 @@ def build_receipt(
     for candidate in sorted((r for r in rows if full(r)), key=lambda r: r.started_at,
                             reverse=True):
         diff = _differences(shadow, repo, head_entries,
-                            _entries(shadow, candidate.pre_tree or "", cache), _skipped(candidate))
+                            _entries(shadow, candidate.pre_tree or "", cache),
+                            skipped_paths(candidate))
         if not diff:
             green = candidate
             break
@@ -194,7 +181,8 @@ def build_receipt(
         if member_full:
             green = member_full[-1]
             changed = _differences(shadow, repo, head_entries,
-                                   _entries(shadow, green.pre_tree or "", cache), _skipped(green))
+                                   _entries(shadow, green.pre_tree or "", cache),
+                                   skipped_paths(green))
 
     tests = [r for r in members if r.kind == "test"]
     receipt.failing_runs = sum(1 for r in tests if r.outcome == "fail")
@@ -212,7 +200,7 @@ def build_receipt(
         receipt.verdict = "unknown" if last == "unknown" else "no_pass"
     else:
         green_entries = _entries(shadow, green.pre_tree or "", cache)
-        skipped = _skipped(green)
+        skipped = skipped_paths(green)
         receipt.not_covered = sorted(skipped)
         receipt.green = {
             "id": green.id,
@@ -228,7 +216,7 @@ def build_receipt(
             receipt.verdict = "changed_after_pass"
             receipt.changed_after = changed
         elif any(not _differences(shadow, repo, head_entries,
-                                  _entries(shadow, r.pre_tree or "", cache), _skipped(r))
+                                  _entries(shadow, r.pre_tree or "", cache), skipped_paths(r))
                  for r in rows if r.kind == "test" and r.outcome == "fail" and r.pre_tree
                  and r.started_at > green.started_at):
             # A later failure on the same code, compared by content like the
