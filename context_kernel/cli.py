@@ -71,7 +71,7 @@ def _print_session_summary(
 @click.group()
 @click.version_option(version="0.1.0", prog_name="ack")
 def main() -> None:
-    """ACK — context-pruning proxy for terminal AI agents."""
+    """ACK: prunes what coding agents read and records what they run."""
 
 
 @main.command(name="run")
