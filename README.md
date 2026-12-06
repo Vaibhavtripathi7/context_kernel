@@ -11,7 +11,7 @@ Your agent sees the signal. The full log is one `ack recall` away, for you *and*
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 ![Python](https://img.shields.io/badge/python-3.10%2B-blue.svg)
 ![Platform](https://img.shields.io/badge/platform-POSIX-lightgrey.svg)
-![Tests](https://img.shields.io/badge/tests-190%20passing-brightgreen.svg)
+![Tests](https://img.shields.io/badge/tests-424%20passing-brightgreen.svg)
 
 ---
 
@@ -178,6 +178,56 @@ The built-in `ShellPruner` targets the three biggest offenders. The original byt
 
 ---
 
+## What ACK records
+
+Every command that goes through `ack exec` gets one row in a local ledger: the
+command, the folder, the exit code, how long it took, and the real outcome. For
+test runs the outcome comes from the runner's own summary line (pytest,
+unittest, jest, vitest, go, cargo), so `pytest | tail -3` is recorded as the
+failure it was, not as `tail`'s exit code 0. A run that collects no tests is
+`empty`, never a pass. Rows are hash-chained per session.
+
+Before any command that can write, ACK also snapshots the worktree into a
+private git repo of its own (under the data directory, never in your `.git`).
+A snapshot costs about 20 ms on a 1,000-file repo and about 180 ms on a
+60,000-file repo (`scripts/run_ledger_benchmark.py`).
+
+```text
+$ ack log
+12:44  python -m pytest -q           pass 3/3         1.6s   last green
+12:44  sh -c 'rm -f bank/statemen..  other 2 files    0.1s
+12:44  sh -c 'sed -i '"'"'s/self...  other 1 file     0.2s
+12:45  git status --short && git ..  fail 1/1         2.2s   regression
+```
+
+**When a passing test starts failing**, the agent sees one line under the
+output: when it last passed, which files changed since, which of those exist
+in no commit (only in ACK's snapshot), and the command to go back. It is shown
+once per regression.
+
+**`ack restore --last-green`** puts the files back as they were before the
+last passing run. It snapshots the current state first, so `ack restore --undo`
+always brings your files back. It writes only the files that differ, never
+touches HEAD, branches, your index or ignored files, refuses during a merge or
+rebase or across a branch switch (unless `--force`), and refuses rather than
+half-restoring if any object it needs is gone. After a restore it prints the
+facts the agent needs: what changed, what it cannot undo (commits made since,
+packages installed outside the repo), and how to undo.
+
+**`ack receipt`** answers one question for a pull request: is the code in this
+commit the code the tests passed on? It compares the tree of the head commit
+with the snapshot taken before each full passing run, by content, so an amend,
+squash or rebase that kept the files keeps the verdict. The result is one of
+tested as committed, changed after the last passing run (with the files),
+mixed (a later run on the same code failed), no passing run, or unknown. It
+holds command lines and counts, never output, and redacts tokens and home
+paths. `ack receipt --pr` shows the comment and asks before posting it.
+
+An early three-task probe of whether restore helps an agent recover is in
+`scripts/eval_restore/`. In it, agents fixed breakages by hand or with
+`git restore` and never ran `ack restore`, so treat restore as a safety net,
+not a measured speedup.
+
 ## Command reference
 
 **`ack run -- <agent command>`**
@@ -196,6 +246,14 @@ The built-in `ShellPruner` targets the three biggest offenders. The original byt
 **`ack search "<query>"`** takes an FTS5 expression (`AND`/`OR`/`NOT`, prefix, phrase) and ranks results by BM25. Options: `--session`, `--limit` (default 20), `--db`.
 
 **`ack recall <id|query>`** pages a stored log back. A numeric argument is an `ack #N` handle (exact lookup); anything else is a search, scoped by default to the current Claude Code session, or the most recent session outside Claude. Options: `--session`, `--all` (search every session), `--limit` (default 1), `--raw` (skip escape-sequence sanitisation), `--db`.
+
+**`ack log`** shows this session's commands with their outcomes. Options: `--session`, `--all` (every session in this repo), `--failed`, `--json`, `--db`.
+
+**`ack restore [ID]`** restores the files to before command `ID`, or use `--last-green` or `--undo`. Options: `--dry-run`, `--force` (across a branch switch), `--any-session`, `--db`. Set `ACK_LEDGER_RESTORE=0` to turn restore and the regression hint off.
+
+**`ack receipt`** prints the receipt as Markdown. Options: `--json`, `--base REF`, `--head REF`, `--session ID`, `--since ISO`, `--verify` (recheck the hash chains), `--pr [N]`, `--yes`, `--db`. Commands listed under `[receipt] suites` in `.ack.toml` count as full runs.
+
+**`ack gc`** deletes snapshots older than 14 days (`--keep-days`) and keeps each snapshot repo under 2 GB. The command log is kept. `ack exec` starts it in the background at most once a day.
 
 **`ack toc <file>`** prints a symbol table-of-contents (Python today).
 
@@ -296,6 +354,9 @@ window to begin with. Issues and PRs against any layer are welcome.
 - **Heuristic by design.** Pruners are fast, deterministic, and free; a new output format needs a new pruner (easy to write, see above).
 - **Claude Code first.** `ack hook install` targets Claude Code. Other agents can use `ack exec`.
 - **pytest's own failure format is not pruned yet.** Plain Python tracebacks, Rust/GCC errors and log floods are.
+- **Snapshots skip files over 8 MB and folders with more than 5,000 untracked files**, plus caches and virtualenvs (`__pycache__`, `node_modules`, `.venv`). Restore leaves such files as they are and says so.
+- **Restore cannot undo what happened outside the repo**: commits, pushed branches, installed packages, databases. The note after a restore lists the commands it knows about.
+- **Snapshots on very large repos cost about 0.2 s per writing command** (60,000 files). A snapshot that takes over 1.5 s is skipped, and after two of those snapshots stay off for the session.
 - **Sandboxed Claude sessions** archive to `$TMPDIR/ack/kernel.db`, because the home directory is read-only there; the banner's recall command points at it.
 
 ---
