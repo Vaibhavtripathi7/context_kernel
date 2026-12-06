@@ -464,10 +464,15 @@ def _gh(args: list[str], body: str | None = None) -> str:
     return done.stdout
 
 
-def _post_receipt(pr: str, body: str) -> str:
-    """Update the PR's existing receipt comment, or add one."""
+def _pr_head(pr: str) -> tuple[str, str]:
+    """The PR's number and the commit it is at on GitHub."""
     if pr == "current":
         pr = _gh(["pr", "view", "--json", "number", "-q", ".number"]).strip()
+    return pr, _gh(["pr", "view", pr, "--json", "headRefOid", "-q", ".headRefOid"]).strip()
+
+
+def _post_receipt(pr: str, body: str) -> str:
+    """Update the PR's existing receipt comment, or add one."""
     comments = json.loads(_gh(["api", f"repos/{{owner}}/{{repo}}/issues/{pr}/comments",
                                "--paginate"]) or "[]")
     for comment in comments if isinstance(comments, list) else []:
@@ -530,11 +535,20 @@ def cmd_receipt(as_json: bool, base: str | None, head: str, session: str | None,
     click.echo(body)
     if pr is None:
         return
-    target = "this branch's PR" if pr == "current" else f"PR #{pr}"
-    if not yes and not click.confirm(f"Post this to {target}?", default=False):
+    try:
+        number, pr_head = _pr_head(pr)
+    except click.ClickException as exc:
+        refuse(exc.message)
+    if not pr_head:
+        refuse(f"could not read the commit PR #{number} is at (gh pr view)")
+    if pr_head != receipt.head:
+        # A receipt about code the PR does not show would mislead the reviewer.
+        refuse(f"PR #{number} is at {pr_head[:7]}, but this receipt "
+               f"judges {receipt.head[:7]}: push first, or pass --head {pr_head[:7]}")
+    if not yes and not click.confirm(f"Post this to PR #{number}?", default=False):
         sys.exit(1)
     try:
-        click.echo(f"ack: {_post_receipt(pr, render_markdown(receipt))}")
+        click.echo(f"ack: {_post_receipt(number, render_markdown(receipt))}")
     except click.ClickException as exc:
         refuse(exc.message)
 

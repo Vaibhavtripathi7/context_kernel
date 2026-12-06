@@ -263,7 +263,7 @@ def _verdict_line(r: Receipt) -> str:
 
 def render_markdown(r: Receipt) -> str:
     span = f" · {_clock(r.started)} to {_clock(r.ended)}" if r.commands else ""
-    lines = [f"**ACK receipt** · {_plural(len(r.sessions), 'session')} · "
+    lines = [f"**ACK receipt** for `{r.head[:7]}` · {_plural(len(r.sessions), 'session')} · "
              f"{_plural(r.commands, 'command')}{span}", "", f"- {_verdict_line(r)}"]
     if r.untracked_at_test:
         lines.append("- Tested with files not in this commit: "
@@ -285,8 +285,10 @@ def render_markdown(r: Receipt) -> str:
         ok = all(c["ok"] for c in r.chain.values())
         rows = sum(int(c["rows"]) for c in r.chain.values())
         heads = ", ".join(str(c["head"] or "")[:6] for c in r.chain.values())
-        lines.append(f"- Ledger: {rows} rows, chain {'ok' if ok else 'BROKEN'}, head {heads} "
-                     "(`ack receipt --verify`)")
+        # The chain can only be checked where the ledger lives: say so,
+        # rather than suggest a check the reader cannot run.
+        lines.append(f"- Ledger: {rows} rows, hash chain {'intact' if ok else 'BROKEN'} "
+                     f"on the author's machine (head {heads})")
     block = base64.b64encode(json.dumps(asdict(r), sort_keys=True,
                                         separators=(",", ":")).encode()).decode()
     lines += ["", f"<!-- {MARKER} {block} -->"]

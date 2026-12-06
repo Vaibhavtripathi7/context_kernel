@@ -194,19 +194,24 @@ FAKE_GH = """#!/bin/sh
 printf '%s\\n' "$*" >> "$GH_LOG"
 case "$*" in
   "api repos/{owner}/{repo}/issues/7/comments"*) printf '%s' "$GH_COMMENTS" ;;
+  "pr view 7 --json headRefOid"*) printf '%s\n' "$GH_HEAD" ;;
   *) cat > /dev/null ;;
 esac
 """
 
 
-def fake_gh(tmp_path: Path, comments: str = "[]") -> dict[str, str]:
+def fake_gh(tmp_path: Path, comments: str = "[]", head: str = "") -> dict[str, str]:
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     (bin_dir / "gh").write_text(FAKE_GH)
     (bin_dir / "gh").chmod(0o755)
     import os
     return {"PATH": f"{bin_dir}:{os.environ['PATH']}", "GH_LOG": str(tmp_path / "gh.log"),
-            "GH_COMMENTS": comments}
+            "GH_COMMENTS": comments, "GH_HEAD": head}
+
+
+def head_of(repo: Path) -> str:
+    return sh(["git", "rev-parse", "HEAD"], repo).strip()
 
 
 def gh_calls(tmp_path: Path) -> list[str]:
@@ -244,7 +249,7 @@ def test_cli_receipt_verify_detects_tamper(env: Env) -> None:
 def test_cli_receipt_pr_requires_confirmation(env: Env, tmp_path: Path) -> None:
     env.run("pytest", PASS)
     res = run_ack(["receipt", "--pr", "7", "--db", str(env.db)], env.repo, input="n\n",
-                  env=fake_gh(tmp_path))
+                  env=fake_gh(tmp_path, head=head_of(env.repo)))
     assert "Post this to PR #7?" in res.stdout
     assert "ACK receipt" in res.stdout
     assert not any(c.startswith(("pr comment", "api -X PATCH")) for c in gh_calls(tmp_path))
@@ -255,7 +260,7 @@ def test_cli_receipt_pr_requires_confirmation(env: Env, tmp_path: Path) -> None:
 def test_cli_receipt_pr_creates_comment(env: Env, tmp_path: Path) -> None:
     env.run("pytest", PASS)
     res = run_ack(["receipt", "--pr", "7", "--yes", "--db", str(env.db)], env.repo,
-                  env=fake_gh(tmp_path))
+                  env=fake_gh(tmp_path, head=head_of(env.repo)))
     assert res.returncode == 0, res.stderr
     assert "pr comment 7 --body-file -" in gh_calls(tmp_path)
 
@@ -266,7 +271,7 @@ def test_cli_receipt_pr_updates_existing_comment(env: Env, tmp_path: Path) -> No
     existing = json.dumps([{"id": 11, "body": "hello"},
                            {"id": 42, "body": "old\n<!-- ack-receipt:v1 e30= -->"}])
     res = run_ack(["receipt", "--pr", "7", "--yes", "--db", str(env.db)], env.repo,
-                  env=fake_gh(tmp_path, existing))
+                  env=fake_gh(tmp_path, existing, head=head_of(env.repo)))
     assert res.returncode == 0, res.stderr
     calls = gh_calls(tmp_path)
     assert any(c.startswith("api -X PATCH repos/{owner}/{repo}/issues/comments/42") for c in calls)
@@ -290,3 +295,33 @@ def test_mixed_despite_untracked_artifact(env: Env) -> None:
     (env.repo / ".coverage").write_text("artifact from the run\n")
     env.run("pytest", FAIL, exit_code=1)
     assert env.receipt(base=None).verdict == "mixed"
+
+
+def test_markdown_names_the_commit_it_judged(env: Env) -> None:
+    env.run("pytest", PASS)
+    md = render_markdown(env.receipt(base=None))
+    assert f"`{head_of(env.repo)[:7]}`" in md.splitlines()[0]
+
+
+def test_markdown_does_not_offer_reader_a_check_they_cannot_run(env: Env) -> None:
+    env.run("pytest", PASS)
+    md = render_markdown(env.receipt(base=None))
+    assert "--verify" not in md and "on the author's machine" in md
+
+
+@pytest.mark.integration
+def test_cli_receipt_pr_refuses_when_pr_is_at_another_commit(env: Env, tmp_path: Path) -> None:
+    env.run("pytest", PASS)
+    res = run_ack(["receipt", "--pr", "7", "--yes", "--db", str(env.db)], env.repo,
+                  env=fake_gh(tmp_path, head="f" * 40))
+    assert res.returncode == 1
+    assert "push" in res.stderr and "fffffff" in res.stderr
+    assert not any(c.startswith(("pr comment", "api -X PATCH")) for c in gh_calls(tmp_path))
+
+
+@pytest.mark.integration
+def test_cli_receipt_pr_head_unknown(env: Env, tmp_path: Path) -> None:
+    env.run("pytest", PASS)
+    res = run_ack(["receipt", "--pr", "7", "--yes", "--db", str(env.db)], env.repo,
+                  env=fake_gh(tmp_path))
+    assert res.returncode == 1 and "could not read the commit PR #7 is at" in res.stderr
