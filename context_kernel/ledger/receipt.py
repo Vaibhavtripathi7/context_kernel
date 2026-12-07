@@ -133,7 +133,21 @@ def _members(rows: list[CommandRow], repo: RepoInfo, base: str | None, session: 
     start = 0.0
     if base:
         start = float(_user_git(repo, ["show", "-s", "--format=%ct", base]).strip() or 0)
-    return [r for r in rows if r.branch_at_start == repo.branch and r.started_at >= start]
+    return [r for r, branch in _with_branch(rows)
+            if branch == repo.branch and r.started_at >= start]
+
+
+def _with_branch(rows: list[CommandRow]) -> list[tuple[CommandRow, str | None]]:
+    """Each row with the branch it ran on. Reads skip the git lookups and store
+    none; a read cannot move HEAD, so it ran on the branch of the command before
+    it in the same session."""
+    last: dict[str, str | None] = {}
+    out = []
+    for r in rows:
+        if r.branch_at_start is not None or r.kind != "read":
+            last[r.session_id] = r.branch_at_start
+        out.append((r, last.get(r.session_id)))
+    return out
 
 
 def _clock(ts: float) -> str:

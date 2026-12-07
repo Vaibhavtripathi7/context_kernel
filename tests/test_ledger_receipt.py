@@ -378,3 +378,13 @@ def test_restore_run_through_ack_exec_counts_once(env: Env) -> None:
             session_id="s1", target_tree=green.pre_tree or "", target=green,
             dry_run=False, force=False, label="ack restore --last-green")
     assert env.receipt(base=None).restores == 1
+
+
+def test_receipt_counts_read_commands(env: Env) -> None:
+    # Reads skip the git lookups, so they store no branch; they still ran here.
+    env.run("pytest -q", PASS)
+    env.run("git status --short")
+    env.run("cat app.py")
+    receipt = env.receipt(base=None)
+    assert receipt.commands == 3
+    assert "3 commands" in render_markdown(receipt)
