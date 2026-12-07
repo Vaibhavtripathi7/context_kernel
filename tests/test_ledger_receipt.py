@@ -18,6 +18,7 @@ from context_kernel.ledger.receipt import (
     render_json,
     render_markdown,
 )
+from context_kernel.ledger.restore import restore
 from context_kernel.ledger.snapshot import Shadow
 from context_kernel.ledger.store import LedgerStore
 from context_kernel.memory.storage import StorageEngine
@@ -363,3 +364,17 @@ def test_python310_suites_reader(text: str, suites: list[str]) -> None:
 def test_python310_suites_reader_rejects_garbage() -> None:
     with pytest.raises((ValueError, SyntaxError)):
         _suites_line("[receipt]\nsuites = [unclosed\n")
+
+
+def test_restore_run_through_ack_exec_counts_once(env: Env) -> None:
+    env.run("pytest -q", PASS)
+    (env.repo / "app.py").write_text("broken\n")
+    env.run("pytest -q", FAIL, exit_code=1)
+    green = next(r for r in env.store.session_rows("s1") if r.outcome == "pass")
+    # An agent's `ack restore` goes through `ack exec` (one row for the command it
+    # typed) and the restore writes its own row with the undo point.
+    env.run("ack restore --last-green")
+    restore(store=env.store, shadow=Shadow(env.tmp / "data", env.info()), repo=env.info(),
+            session_id="s1", target_tree=green.pre_tree or "", target=green,
+            dry_run=False, force=False, label="ack restore --last-green")
+    assert env.receipt(base=None).restores == 1

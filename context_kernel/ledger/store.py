@@ -24,6 +24,13 @@ _HASHED = (
 )
 
 
+def is_restore(row: CommandRow) -> bool:
+    """A restore's own row, which holds its undo point. The `ack restore` an agent
+    types also gets a row from `ack exec`, with no snapshot; that one is not it."""
+    return row.kind == "ack" and row.command_text.startswith("ack restore") \
+        and bool(row.pre_tree)
+
+
 def skipped_paths(row: CommandRow | None) -> list[str]:
     """Paths (folders end in /) the row's snapshot left out for size."""
     note = (row.snapshot_note if row else None) or ""

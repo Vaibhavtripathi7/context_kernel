@@ -23,7 +23,7 @@ from .commands import is_full_run
 from .gitutil import RepoInfo, git, repo_id
 from .redact import redact_export
 from .snapshot import Shadow
-from .store import CommandRow, LedgerStore, covered, skipped_paths
+from .store import CommandRow, LedgerStore, covered, is_restore, skipped_paths
 
 Verdict = Literal["tested_as_committed", "changed_after_pass", "mixed", "no_pass", "unknown"]
 
@@ -194,8 +194,7 @@ def build_receipt(
     receipt.partial_passes = sorted({redact_export(short_command(r.signature or r.command_text),
                                                    home)
                                      for r in tests if r.outcome == "pass" and not full(r)})
-    receipt.restores = sum(1 for r in members
-                           if r.kind == "ack" and r.command_text.startswith("ack restore"))
+    receipt.restores = sum(1 for r in members if is_restore(r))
     receipt.outside_repo = [f"{redact_export(short_command(r.command_text), home)} "
                             f"({_clock(r.started_at)})"
                             for r in members if r.kind in ("install", "network")]
