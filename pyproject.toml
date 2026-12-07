@@ -1,5 +1,5 @@
 [tool.poetry]
-name = "context-kernel"
+name = "kertex"
 version = "0.1.0"
 description = "ACK: prunes what coding agents read, records every command they run, restores their work, and shows whether tests passed on the code you merge"
 authors = ["Vaibhav Tripathi <vaibhavtripathi2020@gmail.com>"]
