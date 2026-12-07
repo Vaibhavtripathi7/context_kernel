@@ -109,10 +109,10 @@ POSIX only, Python 3.10 or newer. CI runs on Linux; macOS should work but isn't 
 On Windows use WSL.
 
 ```bash
-pip install context-kernel     # or pipx install context-kernel
+pip install kertex     # or pipx install kertex
 ```
 
-The package is `context-kernel`; the command it installs is `ack`. If you also
+The package is `kertex`; the command it installs is `ack`. If you also
 have the `ack` grep tool, whichever comes first on your `PATH` wins.
 
 Then, in the project your agent works on:
