@@ -23,3 +23,7 @@ def sanitize(text: str) -> str:
     text = _ANSI_CSI.sub("", text)
     text = _ANSI_OTHER.sub("", text)
     return _CTRL_CHARS.sub("", text)
+
+
+def plural(n: int, word: str) -> str:
+    return f"{n} {word}" + ("" if n == 1 else "s")

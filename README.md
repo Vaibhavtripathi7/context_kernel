@@ -5,13 +5,13 @@
 **Prunes what coding agents read. Records what they run.**
 
 [![CI](https://github.com/Vaibhavtripathi7/context_kernel/actions/workflows/ci.yml/badge.svg)](https://github.com/Vaibhavtripathi7/context_kernel/actions/workflows/ci.yml)
-![Tests](https://img.shields.io/badge/tests-503%20passing-brightgreen.svg)
+![Tests](https://img.shields.io/badge/tests-504%20passing-brightgreen.svg)
 ![Python](https://img.shields.io/badge/python-3.10%20to%203.14-blue.svg)
 ![Platform](https://img.shields.io/badge/platform-POSIX-lightgrey.svg)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://github.com/Vaibhavtripathi7/context_kernel/blob/main/LICENSE)
 [![Website](https://img.shields.io/badge/website-ack--context--kernel.vercel.app-4f6f4c.svg)](https://ack-context-kernel.vercel.app)
 
-<img src="./assets/demo.gif" alt="A recorded ACK session: a log flood pruned to 8 lines, a git checkout that throws away uncommitted work, the regression hint, ack restore bringing the work back, ack log and ack receipt" width="860">
+<img src="https://raw.githubusercontent.com/Vaibhavtripathi7/context_kernel/main/assets/demo.gif" alt="A recorded ACK session: a log flood pruned to 8 lines, a git checkout that throws away uncommitted work, the regression hint, ack restore bringing the work back, ack log and ack receipt" width="860">
 
 </div>
 
@@ -48,8 +48,8 @@ Every number here comes from a script in this repo, and you can rerun it.
 ### Pruning: 94.9% fewer tokens, every error signature kept
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="./assets/results/compression-dark.svg">
-  <img src="./assets/results/compression-light.svg" alt="Tokens before and after ACK per suite: tracebacks 8,083 to 586, Rust and GCC builds 22,331 to 1,908, log floods 32,300 to 214, mixed output 3,444 to 678" width="800">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Vaibhavtripathi7/context_kernel/main/assets/results/compression-dark.svg">
+  <img src="https://raw.githubusercontent.com/Vaibhavtripathi7/context_kernel/main/assets/results/compression-light.svg" alt="Tokens before and after ACK per suite: tracebacks 8,083 to 586, Rust and GCC builds 22,331 to 1,908, log floods 32,300 to 214, mixed output 3,444 to 678" width="800">
 </picture>
 
 Across the corpus, **62,772 of 66,158 tokens are removed** and every exception
@@ -62,8 +62,8 @@ poetry run python scripts/run_benchmarks.py
 ### Recall: the pruned detail is still there when it's needed
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="./assets/results/recall-dark.svg">
-  <img src="./assets/results/recall-light.svg" alt="Over 8 turns: keeping everything costs 41,984 tokens and finds 3 of 3 details, pruning with no recall costs 2,720 and finds 0, pruning with ack recall costs 7,968 and finds 3 of 3" width="800">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Vaibhavtripathi7/context_kernel/main/assets/results/recall-dark.svg">
+  <img src="https://raw.githubusercontent.com/Vaibhavtripathi7/context_kernel/main/assets/results/recall-light.svg" alt="Over 8 turns: keeping everything costs 41,984 tokens and finds 3 of 3 details, pruning with no recall costs 2,720 and finds 0, pruning with ack recall costs 7,968 and finds 3 of 3" width="800">
 </picture>
 
 Three details are buried in pruned output. Pruning alone loses all three. With
@@ -92,8 +92,8 @@ Snapshots share objects with your repo: 1,000 of them, each after a one-file edi
 ### Does restore help an agent recover?
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="./assets/results/restore-dark.svg">
-  <img src="./assets/results/restore-light.svg" alt="Turns per task for 15 tasks, with and without ACK's hint and restore. Equal on 12, ACK took 1, 1 and 3 more turns on 3 tasks. Both arms passed all 15." width="800">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Vaibhavtripathi7/context_kernel/main/assets/results/restore-dark.svg">
+  <img src="https://raw.githubusercontent.com/Vaibhavtripathi7/context_kernel/main/assets/results/restore-light.svg" alt="Turns per task for 15 tasks, with and without ACK's hint and restore. Equal on 12, ACK took 1, 1 and 3 more turns on 3 tasks. Both arms passed all 15." width="800">
 </picture>
 
 Not on these tasks. In 15 small tasks, a bad Bash command breaks uncommitted
@@ -101,7 +101,7 @@ work, and a real `claude -p` agent has to finish the job. Both arms passed all 1
 in a median of 3 turns. Agents mostly fixed things by hand, and the one agent
 that restored took longer than rewriting the work. So treat restore as a safety
 net for work you can't easily redo, not as a speedup. The method, the gate set
-before the runs and the audit are in [`scripts/eval_restore/`](scripts/eval_restore/).
+before the runs and the audit are in [`scripts/eval_restore/`](https://github.com/Vaibhavtripathi7/context_kernel/tree/main/scripts/eval_restore).
 
 ## Quick start
 
@@ -109,10 +109,11 @@ POSIX only, Python 3.10 or newer. CI runs on Linux; macOS should work but isn't 
 On Windows use WSL.
 
 ```bash
-git clone https://github.com/Vaibhavtripathi7/context_kernel
-cd context_kernel
-pip install .              # or: poetry install
+pip install context-kernel     # or pipx install context-kernel
 ```
+
+The package is `context-kernel`; the command it installs is `ack`. If you also
+have the `ack` grep tool, whichever comes first on your `PATH` wins.
 
 Then, in the project your agent works on:
 
@@ -143,8 +144,8 @@ ack recall "KeyError"      # the full traceback, by content
 ## How it works
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="./assets/how-it-works-dark.svg">
-  <img src="./assets/how-it-works-light.svg" alt="Claude Code runs a Bash command through ack exec. Its output goes through the pruners and back to the agent as a summary with a recall handle, and the full output is archived. ACK also snapshots the files before writes and writes a ledger row, which ack log, ack restore and ack receipt read." width="800">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Vaibhavtripathi7/context_kernel/main/assets/how-it-works-dark.svg">
+  <img src="https://raw.githubusercontent.com/Vaibhavtripathi7/context_kernel/main/assets/how-it-works-light.svg" alt="Claude Code runs a Bash command through ack exec. Its output goes through the pruners and back to the agent as a summary with a recall handle, and the full output is archived. ACK also snapshots the files before writes and writes a ledger row, which ack log, ack restore and ack receipt read." width="800">
 </picture>
 
 Coding agents run shell commands in their own subprocesses and read the output
@@ -374,7 +375,7 @@ pruners before general ones.
 
 ```bash
 poetry install
-poetry run pytest                                   # 503 tests
+poetry run pytest                                   # 504 tests
 poetry run pytest -m "not integration"              # fast unit tests only
 poetry run ruff check context_kernel scripts
 poetry run mypy context_kernel                      # strict
@@ -433,4 +434,4 @@ Issues and PRs against any layer are welcome.
 
 ## License
 
-[MIT](LICENSE) © Vaibhav Tripathi
+[MIT](https://github.com/Vaibhavtripathi7/context_kernel/blob/main/LICENSE) © Vaibhav Tripathi
