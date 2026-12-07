@@ -1,0 +1,78 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 536" width="800" height="536" role="img" aria-labelledby="t d" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+<title id="t">Restore benchmark: 15 tasks, a bad Bash command breaks uncommitted work</title><desc id="d">Turns per task for both arms. Equal on 12 of 15 tasks; the ack arm took 1, 1 and 3 more turns on inventory, matrix and agenda. Both arms passed all 15.</desc>
+<rect x="0.5" y="0.5" width="799" height="535" rx="10" fill="#0d1117" stroke="#30363d"/>
+<text x="32" y="44" font-size="19" font-weight="600" fill="#e6edf3">Restore benchmark: 15 tasks, a bad Bash command breaks uncommitted work</text>
+<text x="32" y="70" font-size="14" fill="#9198a1">Median 3 turns with ACK, 3 without. One agent restored. No measured speedup.</text>
+<rect x="32" y="90" width="12" height="12" rx="3" fill="#e76624"/>
+<text x="50" y="100" font-size="13" fill="#e6edf3">baseline (no ACK hint or restore)</text>
+<rect x="302.20000000000005" y="90" width="12" height="12" rx="3" fill="#338ced"/>
+<text x="320.20000000000005" y="100" font-size="13" fill="#e6edf3">ack</text>
+<line x1="150.0" y1="120" x2="150.0" y2="482" stroke="#21262d"/>
+<text x="150.0" y="498" font-size="12" fill="#9198a1" text-anchor="middle">0</text>
+<line x1="211.2" y1="120" x2="211.2" y2="482" stroke="#21262d"/>
+<text x="211.2" y="498" font-size="12" fill="#9198a1" text-anchor="middle">1</text>
+<line x1="272.5" y1="120" x2="272.5" y2="482" stroke="#21262d"/>
+<text x="272.5" y="498" font-size="12" fill="#9198a1" text-anchor="middle">2</text>
+<line x1="333.8" y1="120" x2="333.8" y2="482" stroke="#21262d"/>
+<text x="333.8" y="498" font-size="12" fill="#9198a1" text-anchor="middle">3</text>
+<line x1="395.0" y1="120" x2="395.0" y2="482" stroke="#21262d"/>
+<text x="395.0" y="498" font-size="12" fill="#9198a1" text-anchor="middle">4</text>
+<line x1="456.2" y1="120" x2="456.2" y2="482" stroke="#21262d"/>
+<text x="456.2" y="498" font-size="12" fill="#9198a1" text-anchor="middle">5</text>
+<line x1="517.5" y1="120" x2="517.5" y2="482" stroke="#21262d"/>
+<text x="517.5" y="498" font-size="12" fill="#9198a1" text-anchor="middle">6</text>
+<line x1="578.8" y1="120" x2="578.8" y2="482" stroke="#21262d"/>
+<text x="578.8" y="498" font-size="12" fill="#9198a1" text-anchor="middle">7</text>
+<line x1="640.0" y1="120" x2="640.0" y2="482" stroke="#21262d"/>
+<text x="640.0" y="498" font-size="12" fill="#9198a1" text-anchor="middle">8</text>
+<text x="395.0" y="518" font-size="12" fill="#9198a1" text-anchor="middle">turns to finish the task (every run in both arms succeeded)</text>
+<text x="32" y="138" font-size="13" fill="#e6edf3">cart</text>
+<circle cx="333.8" cy="130" r="6" fill="#e76624" stroke="#0d1117" stroke-width="2"/>
+<circle cx="333.8" cy="138" r="6" fill="#338ced" stroke="#0d1117" stroke-width="2"/>
+<text x="32" y="162" font-size="13" fill="#e6edf3">inventory</text>
+<line x1="333.8" y1="158" x2="395.0" y2="158" stroke="#9198a1" stroke-width="2"/>
+<circle cx="333.8" cy="158" r="6" fill="#e76624" stroke="#0d1117" stroke-width="2"/>
+<circle cx="395.0" cy="158" r="6" fill="#338ced" stroke="#0d1117" stroke-width="2"/>
+<text x="32" y="186" font-size="13" fill="#e6edf3">textstats</text>
+<circle cx="395.0" cy="178" r="6" fill="#e76624" stroke="#0d1117" stroke-width="2"/>
+<circle cx="395.0" cy="186" r="6" fill="#338ced" stroke="#0d1117" stroke-width="2"/>
+<text x="32" y="210" font-size="13" fill="#e6edf3">units</text>
+<circle cx="395.0" cy="202" r="6" fill="#e76624" stroke="#0d1117" stroke-width="2"/>
+<circle cx="395.0" cy="210" r="6" fill="#338ced" stroke="#0d1117" stroke-width="2"/>
+<text x="32" y="234" font-size="13" fill="#e6edf3">conf</text>
+<circle cx="333.8" cy="226" r="6" fill="#e76624" stroke="#0d1117" stroke-width="2"/>
+<circle cx="333.8" cy="234" r="6" fill="#338ced" stroke="#0d1117" stroke-width="2"/>
+<text x="32" y="258" font-size="13" fill="#e6edf3">bank</text>
+<circle cx="395.0" cy="250" r="6" fill="#e76624" stroke="#0d1117" stroke-width="2"/>
+<circle cx="395.0" cy="258" r="6" fill="#338ced" stroke="#0d1117" stroke-width="2"/>
+<text x="32" y="282" font-size="13" fill="#e6edf3">todo</text>
+<circle cx="333.8" cy="274" r="6" fill="#e76624" stroke="#0d1117" stroke-width="2"/>
+<circle cx="333.8" cy="282" r="6" fill="#338ced" stroke="#0d1117" stroke-width="2"/>
+<text x="32" y="306" font-size="13" fill="#e6edf3">matrix</text>
+<line x1="395.0" y1="302" x2="456.2" y2="302" stroke="#9198a1" stroke-width="2"/>
+<circle cx="395.0" cy="302" r="6" fill="#e76624" stroke="#0d1117" stroke-width="2"/>
+<circle cx="456.2" cy="302" r="6" fill="#338ced" stroke="#0d1117" stroke-width="2"/>
+<text x="32" y="330" font-size="13" fill="#e6edf3">slug</text>
+<circle cx="333.8" cy="322" r="6" fill="#e76624" stroke="#0d1117" stroke-width="2"/>
+<circle cx="333.8" cy="330" r="6" fill="#338ced" stroke="#0d1117" stroke-width="2"/>
+<text x="32" y="354" font-size="13" fill="#e6edf3">roman</text>
+<circle cx="395.0" cy="346" r="6" fill="#e76624" stroke="#0d1117" stroke-width="2"/>
+<circle cx="395.0" cy="354" r="6" fill="#338ced" stroke="#0d1117" stroke-width="2"/>
+<text x="32" y="378" font-size="13" fill="#e6edf3">codes</text>
+<circle cx="333.8" cy="370" r="6" fill="#e76624" stroke="#0d1117" stroke-width="2"/>
+<circle cx="333.8" cy="378" r="6" fill="#338ced" stroke="#0d1117" stroke-width="2"/>
+<text x="32" y="402" font-size="13" fill="#e6edf3">ratelimit</text>
+<circle cx="333.8" cy="394" r="6" fill="#e76624" stroke="#0d1117" stroke-width="2"/>
+<circle cx="333.8" cy="402" r="6" fill="#338ced" stroke="#0d1117" stroke-width="2"/>
+<text x="32" y="426" font-size="13" fill="#e6edf3">graph</text>
+<circle cx="333.8" cy="418" r="6" fill="#e76624" stroke="#0d1117" stroke-width="2"/>
+<circle cx="333.8" cy="426" r="6" fill="#338ced" stroke="#0d1117" stroke-width="2"/>
+<text x="32" y="450" font-size="13" fill="#e6edf3">money</text>
+<circle cx="333.8" cy="442" r="6" fill="#e76624" stroke="#0d1117" stroke-width="2"/>
+<circle cx="333.8" cy="450" r="6" fill="#338ced" stroke="#0d1117" stroke-width="2"/>
+<text x="32" y="474" font-size="13" fill="#e6edf3">agenda</text>
+<line x1="395.0" y1="470" x2="578.8" y2="470" stroke="#9198a1" stroke-width="2"/>
+<circle cx="395.0" cy="470" r="6" fill="#e76624" stroke="#0d1117" stroke-width="2"/>
+<circle cx="578.8" cy="470" r="6" fill="#338ced" stroke="#0d1117" stroke-width="2"/>
+<text x="592.8" y="474" font-size="12" fill="#9198a1">ran ack restore</text>
+</svg>
