@@ -23,7 +23,7 @@ from .commands import is_full_run
 from .gitutil import RepoInfo, git, repo_id
 from .redact import redact_export
 from .snapshot import Shadow
-from .store import CommandRow, LedgerStore, covered, skipped_paths
+from .store import CommandRow, LedgerStore, covered, is_restore, skipped_paths
 
 Verdict = Literal["tested_as_committed", "changed_after_pass", "mixed", "no_pass", "unknown"]
 
@@ -133,7 +133,21 @@ def _members(rows: list[CommandRow], repo: RepoInfo, base: str | None, session: 
     start = 0.0
     if base:
         start = float(_user_git(repo, ["show", "-s", "--format=%ct", base]).strip() or 0)
-    return [r for r in rows if r.branch_at_start == repo.branch and r.started_at >= start]
+    return [r for r, branch in _with_branch(rows)
+            if branch == repo.branch and r.started_at >= start]
+
+
+def _with_branch(rows: list[CommandRow]) -> list[tuple[CommandRow, str | None]]:
+    """Each row with the branch it ran on. Reads skip the git lookups and store
+    none; a read cannot move HEAD, so it ran on the branch of the command before
+    it in the same session."""
+    last: dict[str, str | None] = {}
+    out = []
+    for r in rows:
+        if r.branch_at_start is not None or r.kind != "read":
+            last[r.session_id] = r.branch_at_start
+        out.append((r, last.get(r.session_id)))
+    return out
 
 
 def _clock(ts: float) -> str:
@@ -194,8 +208,7 @@ def build_receipt(
     receipt.partial_passes = sorted({redact_export(short_command(r.signature or r.command_text),
                                                    home)
                                      for r in tests if r.outcome == "pass" and not full(r)})
-    receipt.restores = sum(1 for r in members
-                           if r.kind == "ack" and r.command_text.startswith("ack restore"))
+    receipt.restores = sum(1 for r in members if is_restore(r))
     receipt.outside_repo = [f"{redact_export(short_command(r.command_text), home)} "
                             f"({_clock(r.started_at)})"
                             for r in members if r.kind in ("install", "network")]

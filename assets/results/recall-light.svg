@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 274" width="800" height="274" role="img" aria-labelledby="t d" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+<title id="t">Pruning without losing detail</title><desc id="d">Keep everything: 41,984 tokens, 3 of 3 details. Prune with no recall: 2,720 tokens, 0 of 3. Prune with ack recall: 7,968 tokens, 3 of 3, 81% fewer than keeping everything.</desc>
+<rect x="0.5" y="0.5" width="799" height="273" rx="10" fill="#ffffff" stroke="#d1d9e0"/>
+<text x="32" y="44" font-size="19" font-weight="600" fill="#1f2328">Pruning without losing detail</text>
+<text x="32" y="70" font-size="14" fill="#59636e">Tokens over an 8-turn session with 3 details buried in pruned output</text>
+<line x1="190.0" y1="98" x2="190.0" y2="236" stroke="#e6eaef"/>
+<text x="190.0" y="254" font-size="12" fill="#59636e" text-anchor="middle">0k</text>
+<line x1="281.1" y1="98" x2="281.1" y2="236" stroke="#e6eaef"/>
+<text x="281.1" y="254" font-size="12" fill="#59636e" text-anchor="middle">10k</text>
+<line x1="372.2" y1="98" x2="372.2" y2="236" stroke="#e6eaef"/>
+<text x="372.2" y="254" font-size="12" fill="#59636e" text-anchor="middle">20k</text>
+<line x1="463.3" y1="98" x2="463.3" y2="236" stroke="#e6eaef"/>
+<text x="463.3" y="254" font-size="12" fill="#59636e" text-anchor="middle">30k</text>
+<line x1="554.4" y1="98" x2="554.4" y2="236" stroke="#e6eaef"/>
+<text x="554.4" y="254" font-size="12" fill="#59636e" text-anchor="middle">40k</text>
+<text x="768" y="90" font-size="12" fill="#59636e" text-anchor="end">recovered</text>
+<text x="32" y="123" font-size="14" fill="#1f2328">Keep everything</text>
+<path d="M190.0,106.0 H568.5 Q572.5,106.0 572.5,110.0 V126.0 Q572.5,130.0 568.5,130.0 H190.0 Z" fill="#257de0"/>
+<text x="580.5" y="123" font-size="12" fill="#59636e">41,984 tokens</text>
+<text x="768" y="123" font-size="14" font-weight="600" fill="#1f2328" text-anchor="end">3 of 3 details</text>
+<text x="32" y="169" font-size="14" fill="#1f2328">Prune, no recall</text>
+<path d="M190.0,152.0 H210.8 Q214.8,152.0 214.8,156.0 V172.0 Q214.8,176.0 210.8,176.0 H190.0 Z" fill="#257de0"/>
+<text x="222.8" y="169" font-size="12" fill="#59636e">2,720 tokens</text>
+<text x="768" y="169" font-size="14" font-weight="400" fill="#1f2328" text-anchor="end">0 of 3 details</text>
+<text x="32" y="215" font-size="14" fill="#1f2328">Prune + ack recall</text>
+<path d="M190.0,198.0 H258.6 Q262.6,198.0 262.6,202.0 V218.0 Q262.6,222.0 258.6,222.0 H190.0 Z" fill="#257de0"/>
+<text x="270.6" y="215" font-size="12" fill="#59636e">7,968 tokens</text>
+<text x="768" y="215" font-size="14" font-weight="600" fill="#1f2328" text-anchor="end">3 of 3 details</text>
+</svg>

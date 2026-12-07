@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 452" width="800" height="452" role="img" aria-labelledby="t"><title id="t">How ACK sits between a coding agent and its commands</title><defs><marker id="h48" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#f0883e"/></marker><marker id="h749" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#6e7681"/></marker><marker id="h680" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#4493f8"/></marker></defs>
+<rect x="0.5" y="0.5" width="799" height="451" rx="10" fill="#0d1117" stroke="#30363d"/>
+<rect x="32" y="32" width="200" height="56" rx="8" fill="#161b22" stroke="#30363d" stroke-width="1.5"/>
+<text x="132.0" y="53.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="600" fill="#e6edf3" text-anchor="middle">Claude Code</text>
+<text x="132.0" y="71.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" fill="#9198a1" text-anchor="middle">runs a Bash command</text>
+<rect x="300" y="32" width="200" height="56" rx="8" fill="#161b22" stroke="#30363d" stroke-width="1.5"/>
+<text x="400.0" y="53.0" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="14" font-weight="600" fill="#e6edf3" text-anchor="middle">ack exec</text>
+<text x="400.0" y="71.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" fill="#9198a1" text-anchor="middle">its shell prefix</text>
+<rect x="568" y="32" width="200" height="56" rx="8" fill="#161b22" stroke="#30363d" stroke-width="1.5"/>
+<text x="668.0" y="53.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="600" fill="#e6edf3" text-anchor="middle">your command</text>
+<text x="668.0" y="71.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" fill="#9198a1" text-anchor="middle">pytest, git, make...</text>
+<path d="M232,60 L296,60" fill="none" stroke="#6e7681" stroke-width="1.6" marker-end="url(#h749)"/>
+<path d="M500,60 L564,60" fill="none" stroke="#6e7681" stroke-width="1.6" marker-end="url(#h749)"/>
+<text x="32" y="132" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="600" fill="#4493f8" letter-spacing="0.6">WHAT THE AGENT READS</text>
+<text x="420" y="132" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="600" fill="#f0883e" letter-spacing="0.6">WHAT ACK RECORDS</text>
+<rect x="32" y="148" width="348" height="56" rx="8" fill="#0d2847" stroke="#4493f8" stroke-width="1.5"/>
+<text x="206.0" y="169.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="600" fill="#e6edf3" text-anchor="middle">Pruners</text>
+<text x="206.0" y="187.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" fill="#9198a1" text-anchor="middle">tracebacks, build errors, log floods</text>
+<rect x="32" y="236" width="348" height="56" rx="8" fill="#0d2847" stroke="#4493f8" stroke-width="1.5"/>
+<text x="206.0" y="257.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="600" fill="#e6edf3" text-anchor="middle">Summary + recall handle</text>
+<text x="206.0" y="275.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" fill="#9198a1" text-anchor="middle">back to the agent in its Bash result</text>
+<rect x="420" y="148" width="348" height="56" rx="8" fill="#2d1a0d" stroke="#f0883e" stroke-width="1.5"/>
+<text x="594.0" y="169.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="600" fill="#e6edf3" text-anchor="middle">Snapshot before writes</text>
+<text x="594.0" y="187.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" fill="#9198a1" text-anchor="middle">private git repo, never your .git</text>
+<rect x="420" y="236" width="348" height="56" rx="8" fill="#2d1a0d" stroke="#f0883e" stroke-width="1.5"/>
+<text x="594.0" y="257.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="600" fill="#e6edf3" text-anchor="middle">Ledger row</text>
+<text x="594.0" y="275.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" fill="#9198a1" text-anchor="middle">outcome from the runner, files changed</text>
+<path d="M360,88 L360,112 L206,112 L206,144" fill="none" stroke="#4493f8" stroke-width="1.6" marker-end="url(#h680)"/>
+<text x="252" y="106" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" fill="#9198a1">its output</text>
+<path d="M440,88 L440,112 L594,112 L594,144" fill="none" stroke="#f0883e" stroke-width="1.6" marker-end="url(#h48)"/>
+<text x="470" y="106" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" fill="#9198a1">before and after</text>
+<path d="M206,204 L206,232" fill="none" stroke="#4493f8" stroke-width="1.6" marker-end="url(#h680)"/>
+<path d="M594,204 L594,232" fill="none" stroke="#f0883e" stroke-width="1.6" marker-end="url(#h48)"/>
+<path d="M32,264 L16,264 L16,60 L28,60" fill="none" stroke="#4493f8" stroke-width="1.6" stroke-dasharray="5 4" marker-end="url(#h680)"/>
+<rect x="32" y="340" width="348" height="80" rx="8" fill="#161b22" stroke="#30363d" stroke-width="1.5"/>
+<text x="206.0" y="373.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="600" fill="#e6edf3" text-anchor="middle">Archive (SQLite, FTS5)</text>
+<text x="206.0" y="391.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" fill="#9198a1" text-anchor="middle">full output, never lost</text>
+<rect x="420" y="340" width="348" height="80" rx="8" fill="#161b22" stroke="#30363d" stroke-width="1.5"/>
+<text x="594.0" y="373.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="600" fill="#e6edf3" text-anchor="middle">Ledger + snapshots</text>
+<text x="594.0" y="391.0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" fill="#9198a1" text-anchor="middle">hash chained per session</text>
+<text x="206" y="408" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12" fill="#4493f8" text-anchor="middle">ack recall · ack search</text>
+<text x="594" y="408" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12" fill="#f0883e" text-anchor="middle">ack log · ack restore · ack receipt</text>
+<path d="M206,292 L206,336" fill="none" stroke="#6e7681" stroke-width="1.6" marker-end="url(#h749)"/>
+<path d="M594,292 L594,336" fill="none" stroke="#6e7681" stroke-width="1.6" marker-end="url(#h749)"/>
+</svg>

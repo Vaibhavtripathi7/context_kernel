@@ -22,7 +22,7 @@ from pathlib import Path
 from ..text import short_command
 from .gitutil import GitError, RepoInfo, first_line, git
 from .snapshot import Shadow
-from .store import CommandRow, LedgerStore, covered, skipped_paths
+from .store import CommandRow, LedgerStore, covered, is_restore, skipped_paths
 
 LOCK_TIMEOUT = 2.0
 _IN_PROGRESS = {
@@ -284,13 +284,13 @@ def undo_last(store: LedgerStore, shadow: Shadow, repo: RepoInfo, session_id: st
     """Undo the newest restore in this session: put back the files it changed,
     as they were just before it. Work done since on other files stays."""
     for row in reversed(store.session_rows(session_id)):
-        if row.kind == "ack" and row.command_text.startswith("ack restore") and row.pre_tree:
+        if is_restore(row) and (point := row.pre_tree):
             # A restore that finished recorded what it wrote (post_tree); one
             # that failed partway goes back to its whole undo point.
-            touched = ([c.path for c in shadow.diff(row.pre_tree, row.post_tree)]
+            touched = ([c.path for c in shadow.diff(point, row.post_tree)]
                        if row.post_tree else None)
             return restore(store=store, shadow=shadow, repo=repo, session_id=session_id,
-                           target_tree=row.pre_tree, target=None, dry_run=dry_run,
+                           target_tree=point, target=None, dry_run=dry_run,
                            force=True, label="ack restore --undo",
                            skipped=skipped_paths(row), only=touched)
     raise RestoreRefused("there is no restore to undo in this session")

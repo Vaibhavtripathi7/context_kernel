@@ -1,4 +1,4 @@
-"""Measure the ledger's overhead against the budgets in the design (section 9).
+"""Measure what the ledger adds to each agent command, against p95 budgets.
 
 Builds throwaway repos of 1,000 and 60,000 files, then times what an agent's
 command pays: a snapshot (no change, one edit, one new file), a read command's
@@ -29,7 +29,7 @@ from context_kernel.ledger.store import LedgerStore  # noqa: E402
 from context_kernel.memory.storage import StorageEngine  # noqa: E402
 
 RUNS = 30
-BUDGETS_MS = {  # p95, from the design's section 9
+BUDGETS_MS = {  # p95
     "snapshot, 1,000 files": 30.0,
     "snapshot, 60,000 files": 150.0,
     "read command capture": 5.0,
