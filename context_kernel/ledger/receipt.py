@@ -18,7 +18,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 
-from ..text import short_command
+from ..text import plural, short_command
 from .commands import is_full_run
 from .gitutil import RepoInfo, git, repo_id
 from .redact import redact_export
@@ -254,10 +254,6 @@ def render_json(r: Receipt) -> str:
     return json.dumps(asdict(r), indent=2, sort_keys=True)
 
 
-def _plural(n: int, word: str) -> str:
-    return f"{n} {word}" + ("" if n == 1 else "s")
-
-
 def _largest_run(rows: list[CommandRow], green: CommandRow) -> int | None:
     """The most tests any run with the same test runner reported in this repo.
     A passing run far below it ran part of the suite, whatever its arguments
@@ -297,8 +293,8 @@ def _verdict_line(r: Receipt) -> str:
 
 def render_markdown(r: Receipt) -> str:
     span = f" · {_clock(r.started)} to {_clock(r.ended)}" if r.commands else ""
-    lines = [f"**ACK receipt** for `{r.head[:7]}` · {_plural(len(r.sessions), 'session')} · "
-             f"{_plural(r.commands, 'command')}{span}", "", f"- {_verdict_line(r)}"]
+    lines = [f"**ACK receipt** for `{r.head[:7]}` · {plural(len(r.sessions), 'session')} · "
+             f"{plural(r.commands, 'command')}{span}", "", f"- {_verdict_line(r)}"]
     if r.untracked_at_test:
         lines.append("- Tested with files not in this commit: "
                      + ", ".join(r.untracked_at_test[:10]) + ".")
@@ -306,9 +302,9 @@ def render_markdown(r: Receipt) -> str:
         lines.append("- Partial: " + ", ".join(f"`{p}`" for p in r.partial_passes)
                      + " passed (narrow runs).")
     if r.failing_runs or r.restores:
-        parts = [_plural(r.failing_runs, "failing run")]
+        parts = [plural(r.failing_runs, "failing run")]
         if r.restores:
-            parts.append(_plural(r.restores, "restore"))
+            parts.append(plural(r.restores, "restore"))
         lines.append("- Path to green: " + ", ".join(parts) + ".")
     if r.outside_repo:
         lines.append("- Outside the repo (from command text, not observed): "

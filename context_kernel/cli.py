@@ -30,6 +30,7 @@ from .ledger.snapshot import Shadow
 from .ledger.store import LedgerStore
 from .memory.storage import _DEFAULT_DB, StorageEngine
 from .pruners.shell_pruner import ShellPruner
+from .text import plural
 from .text import sanitize as _sanitize
 
 _USD_PER_MILLION_INPUT_TOKENS = 3.0
@@ -343,7 +344,7 @@ def cmd_log(session_id: str | None, all_sessions: bool, failed: bool, as_json: b
         started = time.strftime("%H:%M", time.localtime(rows[0].started_at))
         repo_name = Path(rows[0].repo_root).name if rows[0].repo_root else "no repo"
         if not all_sessions:
-            header = f"{header} · {repo_name} · started {started} · {len(rows)} commands"
+            header = f"{header} · {repo_name} · started {started} · {plural(len(rows), 'command')}"
         elif len(sessions) > 1:
             header += f" · {len(sessions)} sessions"
         click.echo(render_log(rows, header=header,

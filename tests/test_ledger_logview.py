@@ -87,3 +87,11 @@ def test_log_cli_json_and_text(git_repo: Path, tmp_path: Path) -> None:
 def test_render_shortens_absolute_program_path() -> None:
     out = render_log([row(1, "/home/x/.venv/bin/python -m pytest -q", "other")], header="h")
     assert "python -m pytest -q" in out and "/home/x" not in out
+
+
+@pytest.mark.integration
+def test_cli_log_header_says_one_command(git_repo: Path, tmp_path: Path) -> None:
+    db = str(tmp_path / "k.db")
+    run_ack(["exec", "--session", "s", "--db", db, "--", "true"], git_repo)
+    out = run_ack(["log", "--session", "s", "--db", db], git_repo).stdout
+    assert "· 1 command\n" in out, out
